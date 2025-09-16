@@ -36,6 +36,7 @@ class ClaudeToolWindow(private val project: Project) {
     private val ideCheckButton = JButton("检查IDE连接")
     private val serverStatusButton = JButton("服务器状态")
     private val refreshButton = JButton("刷新")
+    private val openProjectButton = JButton("打开项目目录")
     private val modeComboBox = JComboBox(arrayOf("终端模式", "面板模式"))
     private val statusLabel = JLabel("状态: 未验证")
     private val chatArea = JTextArea(20, 50)
@@ -79,6 +80,7 @@ class ClaudeToolWindow(private val project: Project) {
         controlPanel.add(ideCheckButton)
         controlPanel.add(serverStatusButton)
         controlPanel.add(refreshButton)
+        controlPanel.add(openProjectButton)
         
         // 合并顶部面板
         val topContainer = JPanel(BorderLayout())
@@ -175,6 +177,10 @@ class ClaudeToolWindow(private val project: Project) {
         
         refreshButton.addActionListener {
             refreshConnectionStatus()
+        }
+        
+        openProjectButton.addActionListener {
+            openProjectDirectory()
         }
         
         // 从设置中加载默认模式
@@ -363,33 +369,13 @@ class ClaudeToolWindow(private val project: Project) {
         
         Thread {
             try {
-                val claudePath = findClaudeCommand()
-                val processBuilder = ProcessBuilder(claudePath, "--help")
-                val process = processBuilder.start()
-                val exitCode = process.waitFor()
-                
                 SwingUtilities.invokeLater {
-                    if (exitCode == 0) {
-                        appendToChatArea("✓ Claude Code 可执行文件正常\n")
-                    } else {
-                        appendToChatArea("✗ Claude Code 执行异常，退出码: $exitCode\n")
-                    }
-                    
-                    // 检查终端插件
-                    val toolWindowManager = ToolWindowManager.getInstance(project)
-                    val terminalToolWindow = toolWindowManager.getToolWindow("Terminal")
-                    if (terminalToolWindow != null) {
-                        appendToChatArea("✓ 终端插件可用\n")
-                    } else {
-                        appendToChatArea("✗ 终端插件不可用\n")
-                    }
-                    
                     // 检查项目状态
                     appendToChatArea("✓ 项目路径: ${project.basePath}\n")
                     
                     // 检查WebSocket服务器状态
                     val serverStatus = server.getDetailedStatus()
-                    appendToChatArea("WebSocket服务器状态:\n$serverStatus")
+                    appendToChatArea("WebSocket服务器状态:\n$serverStatus\n")
                     
                     // 检查Claude配置目录
                     val claudeDir = java.io.File(System.getProperty("user.home"), ".claude")
@@ -406,6 +392,22 @@ class ClaudeToolWindow(private val project: Project) {
                             appendToChatArea("✓ 找到 ${lockFiles.size} 个连接文件\n")
                             lockFiles.forEach { file ->
                                 appendToChatArea("  - ${file.name}\n")
+                                // 读取连接文件内容
+                                try {
+                                    val content = file.readText()
+                                    val config = com.google.gson.Gson().fromJson(content, com.google.gson.JsonObject::class.java)
+                                    if (config.has("workspaceFolders")) {
+                                        val folders = config.getAsJsonArray("workspaceFolders")
+                                        if (folders.size() > 0) {
+                                            appendToChatArea("    工作目录: ${folders.get(0).asString}\n")
+                                        }
+                                    }
+                                    if (config.has("port")) {
+                                        appendToChatArea("    端口: ${config.get("port").asInt}\n")
+                                    }
+                                } catch (e: Exception) {
+                                    appendToChatArea("    读取文件失败: ${e.message}\n")
+                                }
                             }
                         } else {
                             appendToChatArea("✗ 未找到有效的连接文件\n")
@@ -414,13 +416,35 @@ class ClaudeToolWindow(private val project: Project) {
                         appendToChatArea("✗ 未找到Claude IDE配置目录\n")
                     }
                     
+                    // 检查终端插件
+                    val toolWindowManager = ToolWindowManager.getInstance(project)
+                    val terminalToolWindow = toolWindowManager.getToolWindow("Terminal")
+                    if (terminalToolWindow != null) {
+                        appendToChatArea("✓ 终端插件可用\n")
+                    } else {
+                        appendToChatArea("✗ 终端插件不可用\n")
+                    }
+                    
                     // 提供解决方案
                     appendToChatArea("\n连接Claude Code CLI的步骤:\n")
-                    appendToChatArea("1. 在项目根目录打开终端\n")
+                    appendToChatArea("1. 在项目根目录打开终端: ${project.basePath}\n")
                     appendToChatArea("2. 运行: claude-code\n")
                     appendToChatArea("3. 运行: /ide\n")
                     appendToChatArea("4. Claude Code CLI应该能检测到这个IDE实例\n")
                     appendToChatArea("5. 连接成功后可以发送文件和代码\n\n")
+                    
+                    // 如果目录不匹配，提供具体指导
+                    val currentProjectPath = project.basePath
+                    if (currentProjectPath != null) {
+                        val expectedClaudePath = if (currentProjectPath.matches(Regex("^[A-Za-z]:/.*"))) {
+                            "/mnt/" + currentProjectPath.substring(0, 1).lowercase() + currentProjectPath.substring(2).replace("\\", "/")
+                        } else {
+                            currentProjectPath
+                        }
+                        appendToChatArea("ℹ️ 如果目录不匹配，请在此目录启动Claude Code:\n")
+                        appendToChatArea("   Windows路径: $currentProjectPath\n")
+                        appendToChatArea("   Claude期望路径: $expectedClaudePath\n\n")
+                    }
                 }
                 
             } catch (e: Exception) {
@@ -501,6 +525,43 @@ class ClaudeToolWindow(private val project: Project) {
             }
         } else {
             statusLabel.text = "状态: 服务器未启动"
+        }
+    }
+    
+    /**
+     * 打开项目目录
+     */
+    private fun openProjectDirectory() {
+        val projectPath = project.basePath
+        if (projectPath != null) {
+            try {
+                val isWindows = System.getProperty("os.name").lowercase().contains("windows")
+                if (isWindows) {
+                    // Windows: 使用资源管理器打开
+                    ProcessBuilder("explorer", projectPath).start()
+                } else {
+                    // Linux/Mac: 使用默认文件管理器打开
+                    ProcessBuilder("xdg-open", projectPath).start()
+                }
+                
+                appendToChatArea("已打开项目目录: $projectPath\n")
+                appendToChatArea("请在此目录的终端中运行: claude-code\n")
+                appendToChatArea("然后执行: /ide\n\n")
+                
+                // 显示Claude期望的路径格式
+                val expectedClaudePath = if (projectPath.matches(Regex("^[A-Za-z]:/.*"))) {
+                    "/mnt/" + projectPath.substring(0, 1).lowercase() + projectPath.substring(2).replace("\\", "/")
+                } else {
+                    projectPath
+                }
+                appendToChatArea("ℹ️ Claude Code CLI期望的路径格式: $expectedClaudePath\n\n")
+                
+            } catch (e: Exception) {
+                appendToChatArea("无法打开项目目录: ${e.message}\n")
+                appendToChatArea("项目路径: $projectPath\n\n")
+            }
+        } else {
+            appendToChatArea("无法获取项目路径\n\n")
         }
     }
 }
