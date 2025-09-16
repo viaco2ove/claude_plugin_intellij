@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="ClaudeCodeChatSessions">
+    <option name="lastLogicalSessionId" value="475606c9-6b8e-4114-94a5-72da11d8fe2b" />
+    <option name="logicalSessions">
+      <list>
+        <LogicalSession>
+          <option name="cliSessionIds">
+            <list>
+              <option value="50082efc-e4f4-4a94-af92-ff2d49848d60" />
+              <option value="f1c082b6-94ee-46fc-a643-7592eff54732" />
+            </list>
+          </option>
+          <option name="id" value="475606c9-6b8e-4114-94a5-72da11d8fe2b" />
+          <option name="lastModified" value="1757986872716" />
+          <option name="messageCount" value="1" />
+        </LogicalSession>
+      </list>
+    </option>
+    <option name="openTabs">
+      <list>
+        <TabInfo>
+          <option name="active" value="true" />
+          <option name="title" value="test" />
+        </TabInfo>
+      </list>
+    </option>
+  </component>
+</project>

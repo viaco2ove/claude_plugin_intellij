@@ -1,0 +1,57 @@
+<!-- Plugin Configuration File. Read more: https://plugins.jetbrains.com/docs/intellij/plugin-configuration-file.html -->
+<idea-plugin>
+    <!-- Unique identifier of the plugin. It should be FQN. It cannot be changed between the plugin versions. -->
+    <id>com.anthropic.code.plugin.claude_plugin</id>
+
+    <!-- Public plugin name should be written in Title Case.
+         Guidelines: https://plugins.jetbrains.com/docs/marketplace/plugin-overview-page.html#plugin-name -->
+    <name>Claude Code Plugin</name>
+
+    <!-- A displayed Vendor name or Organization ID displayed on the Plugins Page. -->
+    <vendor url="https://anthropic.com">Anthropic</vendor>
+
+    <!-- Description of the plugin displayed on the Plugin Page and IDE Plugin Manager.
+         Guidelines: https://plugins.jetbrains.com/docs/marketplace/plugin-overview-page.html#plugin-description -->
+    <description><![CDATA[
+    Claude Code集成插件，允许在IDEA中直接与Claude AI进行交互。<br>
+    支持发送选中代码到Claude进行分析、生成代码建议等功能。
+  ]]></description>
+
+    <!-- Product and plugin compatibility requirements.
+         Read more: https://plugins.jetbrains.com/docs/intellij/plugin-compatibility.html -->
+    <depends>com.intellij.modules.platform</depends>
+    <depends>org.jetbrains.plugins.terminal</depends>
+
+    <!-- Extension points defined by the plugin.
+         Read more: https://plugins.jetbrains.com/docs/intellij/plugin-extension-points.html -->
+    <extensions defaultExtensionNs="com.intellij">
+        <!-- 注册Tool Window -->
+        <toolWindow id="Claude Code"
+                    secondary="true"
+                    icon="AllIcons.General.Information"
+                    anchor="right"
+                    factoryClass="com.anthropic.code.plugin.claude_plugin.ClaudeToolWindowFactory"/>
+                    
+        <!-- 注册应用级服务 -->
+        <applicationService serviceImplementation="com.anthropic.code.plugin.claude_plugin.ClaudeCodeService"/>
+        <applicationService serviceImplementation="com.anthropic.code.plugin.claude_plugin.ClaudePluginSettings"/>
+        <applicationService serviceImplementation="com.anthropic.code.plugin.claude_plugin.ClaudeCodeServer"/>
+    </extensions>
+
+    <!-- Actions -->
+    <actions>
+        <action id="SendToClaudeAction"
+                class="com.anthropic.code.plugin.claude_plugin.SendToClaudeAction"
+                text="发送到Claude Code"
+                description="发送选中代码或文件到Claude Code进行分析">
+            <!-- 编辑器右键菜单 -->
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <!-- 项目视图右键菜单 -->
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+            <!-- 文件标签右键菜单 -->
+            <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
+            <!-- 快捷键 -->
+            <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt C"/>
+        </action>
+    </actions>
+</idea-plugin>

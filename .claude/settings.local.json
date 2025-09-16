@@ -1,0 +1,34 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(gradlew.bat clean:*)",
+      "Bash(./gradlew:*)",
+      "Bash(java:*)",
+      "Bash(.gradlew.bat build)",
+      "Bash(gradlew.bat build:*)",
+      "Bash(.gradlew.bat --stop)",
+      "WebSearch",
+      "WebFetch(domain:plugins.jetbrains.com)",
+      "Bash(.gradlew build)",
+      "Bash(gradlew:*)",
+      "Bash(cmd /c:*)",
+      "Bash(dir)",
+      "Bash(.\\gradlew.bat clean:*)",
+      "WebFetch(domain:github.com)",
+      "Bash(tasklist:*)",
+      "Bash(ping:*)",
+      "Read(C:\\Users\\viaco/**)",
+      "Bash(powershell:*)",
+      "Read(C:\\Users\\viaco\\.claude/**)",
+      "Bash(dir \"C:\\Users\\viaco\\.claude\")",
+      "Read(C:\\Users\\viaco\\.claude\\ide/**)",
+      "Read(C:\\Users\\viaco\\.claude\\ide/**)",
+      "Bash(dir:*)",
+      "Bash(git init:*)",
+      "Bash(git remote add:*)",
+      "Bash(git add:*)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}
