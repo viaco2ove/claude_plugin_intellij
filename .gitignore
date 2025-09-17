@@ -44,4 +44,5 @@ bin/
 /decompiled_jars/
 .res/
 .kotlin
+.kotlin/
 /nul
