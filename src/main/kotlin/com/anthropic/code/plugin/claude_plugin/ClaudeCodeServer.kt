@@ -29,6 +29,7 @@ class ClaudeCodeServer {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val activeConnections = ConcurrentHashMap<WebSocket, String>()
     private val authToken = generateAuthToken()
+    private var mcpToolManager: MCPToolManager? = null
 
     companion object {
         fun getInstance(): ClaudeCodeServer {
@@ -72,17 +73,19 @@ class ClaudeCodeServer {
     }
 
     private fun findAvailablePort(): Int {
-        // 从推荐端口范围开始查找可用端口
+        // 从推荐端口范围开始查找可用端口（与Claude Code官方插件兼容）
         for (port in 55335..55400) {
             try {
-                ServerSocket(port).use {
-                    return port
+                // 检查端口是否可用，但不占用
+                ServerSocket(port).use { 
+                    // socket会在use块结束时自动关闭
                 }
+                return port
             } catch (e: Exception) {
                 // 端口被占用，继续尝试下一个
             }
         }
-        throw RuntimeException("无法找到可用端口")
+        throw RuntimeException("无法在55335-55400范围内找到可用端口")
     }
 
     private suspend fun createConnectionFile() {
@@ -90,7 +93,12 @@ class ClaudeCodeServer {
             try {
                 // 获取所有打开的项目路径
                 val openProjects = ProjectManager.getInstance().openProjects
+                data class PathsPair(val native: String, val wsl: String)
                 val projectPaths = mutableListOf<String>()
+                fun toNativeSlash(p: String): String = p.replace("\\", "/")
+                fun toWsl(p: String): String = if (p.matches(Regex("^[A-Za-z]:/.*"))) {
+                    "/mnt/" + p.substring(0, 1).lowercase() + p.substring(2)
+                } else p
                 
                 openProjects.forEach { project ->
                     project.basePath?.let { path ->
@@ -125,9 +133,19 @@ class ClaudeCodeServer {
                 // 为每个项目路径创建连接配置
                 projectPaths.forEachIndexed { index, projectPath ->
                     val connectionConfig = JsonObject().apply {
-                        // workspaceFolders 数组格式
+                        // workspaceFolders 数组格式（同时包含 WSL 与 Windows 变体，提升匹配成功率）
                         val workspaceFolders = com.google.gson.JsonArray()
                         workspaceFolders.add(projectPath)
+                        // 若为 WSL 风格路径，追加对应的 Windows 盘符路径
+                        try {
+                            val m = Regex("^/mnt/([a-z])/(.*)").find(projectPath)
+                            if (m != null) {
+                                val drive = m.groupValues[1].uppercase()
+                                val rest = m.groupValues[2]
+                                val windowsPath = "$drive:/$rest"
+                                workspaceFolders.add(windowsPath)
+                            }
+                        } catch (_: Exception) { }
                         add("workspaceFolders", workspaceFolders)
                         
                         addProperty("pid", ProcessHandle.current().pid())
@@ -135,6 +153,7 @@ class ClaudeCodeServer {
                         addProperty("transport", "ws")
                         addProperty("runningInWindows", System.getProperty("os.name").lowercase().contains("windows"))
                         addProperty("authToken", authToken)
+                        addProperty("host", "localhost")
                         addProperty("port", serverPort)
                         // 添加时间戳和版本信息
                         addProperty("timestamp", System.currentTimeMillis())
@@ -232,16 +251,61 @@ class ClaudeCodeServer {
 
     private inner class WebSocketServerImpl(address: InetSocketAddress) : WebSocketServer(address) {
         
+        override fun onWebsocketHandshakeReceivedAsServer(conn: WebSocket, draft: org.java_websocket.drafts.Draft, request: org.java_websocket.handshake.ClientHandshake): org.java_websocket.handshake.ServerHandshakeBuilder {
+            logger.info("收到WebSocket握手请求")
+            logger.info("请求的子协议: ${request.getFieldValue("Sec-WebSocket-Protocol")}")
+            logger.info("请求的扩展: ${request.getFieldValue("Sec-WebSocket-Extensions")}")
+            logger.info("User-Agent: ${request.getFieldValue("User-Agent")}")
+            
+            val handshakeResponse = super.onWebsocketHandshakeReceivedAsServer(conn, draft, request)
+            
+            // 如果客户端请求了特定的子协议，我们接受它
+            val requestedProtocol = request.getFieldValue("Sec-WebSocket-Protocol")
+            if (requestedProtocol != null) {
+                logger.info("接受子协议: $requestedProtocol")
+                handshakeResponse.put("Sec-WebSocket-Protocol", requestedProtocol)
+            }
+            
+            return handshakeResponse
+        }
+        
         override fun onOpen(conn: WebSocket, handshake: ClientHandshake) {
             logger.info("Claude Code客户端已连接: ${conn.remoteSocketAddress}")
             
-            // 检查认证头
+            // 检查认证头（多种可能的格式）
             val authHeader = handshake.getFieldValue("Authorization")
+            val tokenHeader = handshake.getFieldValue("X-Auth-Token")
+            
+            logger.info("认证头: Authorization=${authHeader?.take(20)}..., X-Auth-Token=${tokenHeader?.take(20)}...")
+            logger.info("期望的认证token: ${authToken.take(20)}...")
+            
+            // MCP协议不需要立即发送欢迎消息，等待客户端发起初始化
+            activeConnections[conn] = "connected"
+            logger.info("客户端连接成功，等待MCP初始化")
+            
+            // 认证可以通过header或后续消息进行
+            var authenticated = false
             if (authHeader != null && authHeader == "Bearer $authToken") {
+                authenticated = true
+                logger.info("客户端通过Authorization头认证成功")
+            } else if (tokenHeader == authToken) {
+                authenticated = true
+                logger.info("客户端通过X-Auth-Token头认证成功")
+            }
+            
+            if (authenticated) {
                 activeConnections[conn] = "authenticated"
-                logger.info("客户端认证成功")
+            }
+        }
+        
+        private fun sendWelcomeMessage(conn: WebSocket) {
+            try {
+                // 检查连接状态
+                if (!conn.isOpen) {
+                    logger.warn("连接未打开，无法发送欢迎消息")
+                    return
+                }
                 
-                // 发送欢迎消息
                 val welcomeMessage = JsonObject().apply {
                     addProperty("type", "welcome")
                     addProperty("message", "Connected to IntelliJ IDEA Claude Code Plugin")
@@ -249,34 +313,30 @@ class ClaudeCodeServer {
                     addProperty("authenticated", true)
                 }
                 conn.send(gson.toJson(welcomeMessage))
-            } else {
-                activeConnections[conn] = "pending_auth"
-                logger.warn("客户端连接但未提供有效认证")
-                
-                // 要求认证
-                val authRequest = JsonObject().apply {
-                    addProperty("type", "auth_required")
-                    addProperty("message", "Authentication required")
-                }
-                conn.send(gson.toJson(authRequest))
+                logger.info("欢迎消息已发送")
+            } catch (e: Exception) {
+                logger.warn("发送欢迎消息失败: ${e.message}")
+                // 不重新抛出异常，避免中断连接流程
             }
         }
 
         override fun onClose(conn: WebSocket, code: Int, reason: String, remote: Boolean) {
-            logger.info("Claude Code客户端连接关闭: $reason (code: $code)")
+            val connectionStatus = activeConnections[conn]
+            logger.info("Claude Code客户端连接关闭: $reason (code: $code), 之前状态: $connectionStatus, remote: $remote")
             activeConnections.remove(conn)
         }
 
         override fun onMessage(conn: WebSocket, message: String) {
-            logger.info("收到Claude Code消息: ${message.take(100)}...")
+            logger.info("收到Claude Code消息: ${message.take(200)}...")
             
             try {
                 val messageObj = gson.fromJson(message, JsonObject::class.java)
+                logger.info("解析后的消息对象: $messageObj")
                 handleClaudeMessage(conn, messageObj)
             } catch (e: Exception) {
                 logger.error("处理Claude Code消息失败", e)
                 logger.error("原始消息: $message")
-                sendErrorResponse(conn, "Invalid message format: ${e.message}")
+                sendMCPError(conn, "0", -32700, "Parse error: ${e.message}")
             }
         }
 
@@ -291,63 +351,83 @@ class ClaudeCodeServer {
 
     private fun handleClaudeMessage(conn: WebSocket, message: JsonObject) {
         try {
-            val type = message.get("type")?.asString ?: "unknown"
+            val method = message.get("method")?.asString ?: message.get("type")?.asString ?: "unknown"
             val connectionStatus = activeConnections[conn]
             
+            logger.info("收到消息: method=$method, 连接状态=$connectionStatus")
+            
+            // MCP协议初始化
+            if (method == "initialize") {
+                handleMCPInitialize(conn, message)
+                return
+            }
+            
             // 处理认证消息
-            if (type == "auth" && connectionStatus == "pending_auth") {
-                val token = message.get("token")?.asString
+            if (method == "auth" || method == "authenticate") {
+                val token = message.get("token")?.asString ?: message.get("params")?.asJsonObject?.get("token")?.asString
                 if (token == authToken) {
                     activeConnections[conn] = "authenticated"
                     logger.info("客户端通过消息认证成功")
                     
                     val authSuccess = JsonObject().apply {
-                        addProperty("type", "auth_success")
-                        addProperty("message", "Authentication successful")
+                        addProperty("jsonrpc", "2.0")
+                        addProperty("id", message.get("id")?.asString ?: "0")
+                        addProperty("result", true)
                     }
-                    conn.send(gson.toJson(authSuccess))
+                    if (conn.isOpen) {
+                        conn.send(gson.toJson(authSuccess))
+                    }
                 } else {
                     logger.warn("客户端认证失败")
-                    sendErrorResponse(conn, "Invalid authentication token")
+                    sendMCPError(conn, message.get("id")?.asString ?: "0", -32602, "Invalid authentication token")
                     conn.close()
                 }
                 return
             }
             
-            // 检查是否已认证
-            if (connectionStatus != "authenticated") {
-                sendErrorResponse(conn, "Authentication required")
+            // 检查是否已认证（对于需要认证的操作）
+            if (connectionStatus != "authenticated" && connectionStatus != "connected") {
+                sendMCPError(conn, message.get("id")?.asString ?: "0", -32600, "Not authenticated")
                 return
             }
             
-            when (type) {
+            when (method) {
                 "ping" -> {
                     // 心跳响应
                     val pong = JsonObject().apply {
-                        addProperty("type", "pong")
-                        addProperty("timestamp", System.currentTimeMillis())
+                        addProperty("jsonrpc", "2.0")
+                        addProperty("id", message.get("id")?.asString ?: "0")
+                        addProperty("result", "pong")
                     }
-                    conn.send(gson.toJson(pong))
+                    if (conn.isOpen) {
+                        conn.send(gson.toJson(pong))
+                    }
                 }
                 
-                "execute_command" -> {
-                    // 执行IDE命令
-                    handleExecuteCommand(conn, message)
+                "tools/call" -> {
+                    // MCP工具调用
+                    handleMCPToolCall(conn, message)
                 }
                 
-                "get_project_info" -> {
-                    // 获取项目信息
-                    handleGetProjectInfo(conn)
+                "tools/list" -> {
+                    // 获取可用的MCP工具列表
+                    handleGetAvailableTools(conn, message)
                 }
+                
+                // 兼容旧格式
+                "execute_command" -> handleExecuteCommand(conn, message)
+                "get_project_info" -> handleGetProjectInfo(conn)
+                "mcp_tool_call" -> handleMCPToolCall(conn, message)
+                "get_available_tools" -> handleGetAvailableTools(conn)
                 
                 else -> {
-                    logger.warn("未知的消息类型: $type")
-                    sendErrorResponse(conn, "Unknown message type: $type")
+                    logger.warn("未知的消息方法: $method")
+                    sendMCPError(conn, message.get("id")?.asString ?: "0", -32601, "Method not found: $method")
                 }
             }
         } catch (e: Exception) {
             logger.error("处理Claude消息失败", e)
-            sendErrorResponse(conn, "Internal error: ${e.message}")
+            sendMCPError(conn, message.get("id")?.asString ?: "0", -32603, "Internal error: ${e.message}")
         }
     }
 
@@ -361,7 +441,11 @@ class ClaudeCodeServer {
             addProperty("success", true)
             addProperty("message", "Command executed: $command")
         }
-        conn.send(gson.toJson(response))
+        if (conn.isOpen) {
+            conn.send(gson.toJson(response))
+        } else {
+            logger.warn("连接已关闭，无法发送命令执行结果")
+        }
     }
 
     private fun handleGetProjectInfo(conn: WebSocket) {
@@ -373,15 +457,28 @@ class ClaudeCodeServer {
             addProperty("projectPath", currentProject?.basePath ?: "Unknown")
             addProperty("ideVersion", ApplicationInfo.getInstance().fullVersion)
         }
-        conn.send(gson.toJson(response))
+        if (conn.isOpen) {
+            conn.send(gson.toJson(response))
+        } else {
+            logger.warn("连接已关闭，无法发送项目信息")
+        }
     }
 
     private fun sendErrorResponse(conn: WebSocket, error: String) {
-        val errorResponse = JsonObject().apply {
-            addProperty("type", "error")
-            addProperty("message", error)
+        try {
+            if (!conn.isOpen) {
+                logger.warn("连接未打开，无法发送错误响应: $error")
+                return
+            }
+            
+            val errorResponse = JsonObject().apply {
+                addProperty("type", "error")
+                addProperty("message", error)
+            }
+            conn.send(gson.toJson(errorResponse))
+        } catch (e: Exception) {
+            logger.warn("发送错误响应失败: $error, 异常: ${e.message}")
         }
-        conn.send(gson.toJson(errorResponse))
     }
 
     fun getServerInfo(): String {
@@ -405,21 +502,31 @@ class ClaudeCodeServer {
             }
             
             // 发送消息到所有已认证的连接
+            var successCount = 0
             authenticatedConnections.keys.forEach { connection ->
                 try {
-                    val messageObj = JsonObject().apply {
-                        addProperty("type", "message_from_ide")
-                        addProperty("content", message)
-                        addProperty("timestamp", System.currentTimeMillis())
+                    if (connection.isOpen) {
+                        val messageObj = JsonObject().apply {
+                            addProperty("type", "message")
+                            addProperty("content", message)
+                            addProperty("timestamp", System.currentTimeMillis())
+                        }
+                        connection.send(gson.toJson(messageObj))
+                        successCount++
+                    } else {
+                        logger.warn("跳过未打开的连接")
+                        // 从activeConnections中移除关闭的连接
+                        activeConnections.remove(connection)
                     }
-                    connection.send(gson.toJson(messageObj))
                 } catch (e: Exception) {
                     logger.error("发送消息到连接失败", e)
+                    // 如果是连接异常，也移除该连接
+                    activeConnections.remove(connection)
                 }
             }
             
-            logger.info("消息已发送到 ${authenticatedConnections.size} 个 Claude Code 连接")
-            true
+            logger.info("消息已发送到 $successCount/${authenticatedConnections.size} 个 Claude Code 连接")
+            successCount > 0
             
         } catch (e: Exception) {
             logger.error("发送消息到Claude Code失败", e)
@@ -461,5 +568,182 @@ class ClaudeCodeServer {
         }
         
         return sb.toString()
+    }
+
+    /** 返回已认证的 CLI 客户端连接数量 */
+    fun authenticatedConnectionCount(): Int {
+        return try {
+            activeConnections.count { it.value == "authenticated" }
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    /** 是否存在至少一个已认证的 CLI 连接 */
+    fun hasAuthenticatedConnection(): Boolean = authenticatedConnectionCount() > 0
+
+    /**
+     * 处理MCP初始化
+     */
+    private fun handleMCPInitialize(conn: WebSocket, message: JsonObject) {
+        try {
+            logger.info("处理MCP初始化请求")
+            
+            val initResult = JsonObject().apply {
+                addProperty("jsonrpc", "2.0")
+                addProperty("id", message.get("id")?.asString ?: "0")
+                
+                val result = JsonObject().apply {
+                    addProperty("protocolVersion", "2024-11-05")
+                    
+                    val capabilities = JsonObject().apply {
+                        add("tools", JsonObject())
+                        add("resources", JsonObject())
+                    }
+                    add("capabilities", capabilities)
+                    
+                    val serverInfo = JsonObject().apply {
+                        addProperty("name", "IntelliJ IDEA Claude Code Plugin")
+                        addProperty("version", "1.0.0")
+                    }
+                    add("serverInfo", serverInfo)
+                }
+                
+                add("result", result)
+            }
+            
+            if (conn.isOpen) {
+                conn.send(gson.toJson(initResult))
+                activeConnections[conn] = "initialized"
+                logger.info("MCP初始化完成")
+            }
+            
+        } catch (e: Exception) {
+            logger.error("MCP初始化失败", e)
+            sendMCPError(conn, message.get("id")?.asString ?: "0", -32603, "Initialization failed: ${e.message}")
+        }
+    }
+
+    /**
+     * 发送MCP错误响应
+     */
+    private fun sendMCPError(conn: WebSocket, id: String, code: Int, message: String) {
+        try {
+            if (!conn.isOpen) {
+                logger.warn("连接已关闭，无法发送MCP错误: $message")
+                return
+            }
+            
+            val errorResponse = JsonObject().apply {
+                addProperty("jsonrpc", "2.0")
+                addProperty("id", id)
+                
+                val error = JsonObject().apply {
+                    addProperty("code", code)
+                    addProperty("message", message)
+                }
+                add("error", error)
+            }
+            
+            conn.send(gson.toJson(errorResponse))
+        } catch (e: Exception) {
+            logger.warn("发送MCP错误响应失败: $message, 异常: ${e.message}")
+        }
+    }
+
+    /**
+     * 设置MCP工具管理器
+     */
+    fun setMCPToolManager(manager: MCPToolManager) {
+        this.mcpToolManager = manager
+    }
+
+    /**
+     * 处理MCP工具调用
+     */
+    private fun handleMCPToolCall(conn: WebSocket, message: JsonObject) {
+        try {
+            val params = message.getAsJsonObject("params")
+            val toolName = params?.get("name")?.asString ?: message.get("tool")?.asString ?: ""
+            val args = params?.getAsJsonObject("arguments") ?: message.getAsJsonObject("args") ?: JsonObject()
+            val messageId = message.get("id")?.asString ?: "unknown"
+
+            logger.info("处理MCP工具调用: $toolName (id: $messageId)")
+
+            val toolManager = mcpToolManager
+            if (toolManager == null) {
+                logger.warn("MCP工具管理器未初始化")
+                sendMCPError(conn, messageId, -32603, "MCP tool manager not available")
+                return
+            }
+
+            // 异步处理工具调用
+            scope.launch {
+                try {
+                    val result = toolManager.handleToolRequest(toolName, args)
+                    
+                    val response = JsonObject().apply {
+                        addProperty("jsonrpc", "2.0")
+                        addProperty("id", messageId)
+                        add("result", result)
+                    }
+                    
+                    if (conn.isOpen) {
+                        conn.send(gson.toJson(response))
+                        logger.info("MCP工具调用完成: $toolName")
+                    } else {
+                        logger.warn("连接已关闭，无法发送MCP工具结果: $toolName")
+                    }
+                    
+                } catch (e: Exception) {
+                    logger.error("MCP工具执行失败: $toolName", e)
+                    sendMCPError(conn, messageId, -32603, "Tool execution failed: ${e.message}")
+                }
+            }
+            
+        } catch (e: Exception) {
+            logger.error("处理MCP工具调用失败", e)
+            val messageId = message.get("id")?.asString ?: "unknown"
+            sendMCPError(conn, messageId, -32602, "Invalid tool call parameters: ${e.message}")
+        }
+    }
+
+    /**
+     * 处理获取可用工具列表
+     */
+    private fun handleGetAvailableTools(conn: WebSocket, message: JsonObject? = null) {
+        try {
+            val toolManager = mcpToolManager
+            val messageId = message?.get("id")?.asString ?: "0"
+            
+            if (toolManager == null) {
+                sendMCPError(conn, messageId, -32603, "MCP tool manager not available")
+                return
+            }
+
+            val tools = toolManager.getAvailableTools()
+            
+            val response = JsonObject().apply {
+                addProperty("jsonrpc", "2.0")
+                addProperty("id", messageId)
+                
+                val result = JsonObject().apply {
+                    add("tools", tools)
+                }
+                add("result", result)
+            }
+            
+            if (conn.isOpen) {
+                conn.send(gson.toJson(response))
+                logger.info("已发送可用工具列表: ${tools.size()} 个工具")
+            } else {
+                logger.warn("连接已关闭，无法发送可用工具列表")
+            }
+            
+        } catch (e: Exception) {
+            logger.error("获取可用工具列表失败", e)
+            val messageId = message?.get("id")?.asString ?: "0"
+            sendMCPError(conn, messageId, -32603, "Failed to get available tools: ${e.message}")
+        }
     }
 }

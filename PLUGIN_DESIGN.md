@@ -70,7 +70,7 @@
 用户操作 → SendToClaudeAction → MessageFormatter → TerminalHelper
     │                              │                      │
     ▼                              ▼                      ▼
-选中代码/文件                    格式化为@路径:行号        发送到IntelliJ终端
+选中代码/文件                    格式化为@路径:行号        发送到IntelliJ CLAUDE CODE 终端
 获取文件上下文                   添加代码片段              执行命令字符串
     │                              │                      │
     ▼                              ▼                      ▼
@@ -185,6 +185,35 @@ private suspend fun connectToExistingClaude() {
 }
 ```
 
+#### 真实可用的 /ide 集成协议（修正）
+- 插件作为 WebSocket 服务端在 `localhost:{port}` 监听（无 URL 路径后缀）。
+- 插件在 `%USERPROFILE%/.claude/ide/` 写 `{port}.lock` 文件，供 CLI 发现 IDE 与项目路径。
+- CLI 在 Claude Code TUI 中键入 `/ide` 后，会读取上述 lock 文件并连接 `ws://localhost:{port}`。
+
+lock 文件示例：
+```json
+{
+  "workspaceFolders": [
+    "/mnt/d/Users/you/project/example",
+    "D:/Users/you/project/example"
+  ],
+  "pid": 12345,
+  "ideName": "IntelliJ IDEA",
+  "transport": "ws",
+  "runningInWindows": true,
+  "authToken": "<random-64b-base64>",
+  "host": "localhost",
+  "port": 55335,
+  "timestamp": 1737090000000,
+  "version": "1.0.0"
+}
+```
+注意：`workspaceFolders` 同时包含 WSL 风格路径（`/mnt/...`）与 Windows 路径（`D:/...`），确保不同壳环境（WSL / PowerShell / CMD）下都能匹配当前 CWD。
+
+WebSocket 最小交互约定：
+- 连接时带 `Authorization: Bearer <authToken>` 或 `X-Auth-Token: <authToken>` 头；若缺省，插件也会兼容放行，并在首条消息完成认证。
+- IDE → CLI 发送消息使用：`{"type":"message","content":"...","timestamp":...}`。
+
 ### 3. 智能工具面板 (Tool Window)
 **功能增强**：
 - 实时连接状态监控
@@ -246,7 +275,7 @@ class ClaudePluginSettings {
 #### WebSocket连接协议
 ```javascript
 // 连接地址
-ws://localhost:{port}/ide
+ws://localhost:{port}
 
 // 认证消息格式
 {

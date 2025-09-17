@@ -28,7 +28,7 @@
         <!-- 注册Tool Window -->
         <toolWindow id="Claude Code"
                     secondary="true"
-                    icon="AllIcons.General.Information"
+                    icon="AllIcons.Actions.Upload"
                     anchor="right"
                     factoryClass="com.anthropic.code.plugin.claude_plugin.ClaudeToolWindowFactory"/>
                     
@@ -43,7 +43,8 @@
         <action id="SendToClaudeAction"
                 class="com.anthropic.code.plugin.claude_plugin.SendToClaudeAction"
                 text="发送到Claude Code"
-                description="发送选中代码或文件到Claude Code进行分析">
+                description="发送选中代码或文件到Claude Code进行分析"
+                icon="AllIcons.Actions.Upload">
             <!-- 编辑器右键菜单 -->
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
             <!-- 项目视图右键菜单 -->
@@ -52,6 +53,15 @@
             <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
             <!-- 快捷键 -->
             <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt C"/>
+        </action>
+        <action id="SendToCodexAction"
+                class="com.anthropic.code.plugin.claude_plugin.SendToCodexAction"
+                text="发送到codex"
+                description="发送选中代码或文件到codex"
+                icon="AllIcons.Actions.Send">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+            <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
         </action>
     </actions>
 </idea-plugin>

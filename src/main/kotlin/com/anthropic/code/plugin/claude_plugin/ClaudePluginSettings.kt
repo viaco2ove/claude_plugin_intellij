@@ -12,7 +12,7 @@ import com.intellij.util.xmlb.XmlSerializerUtil
 class ClaudePluginSettings : PersistentStateComponent<ClaudePluginSettings> {
     // 基础设置
     var claudePath: String = "claude"
-    var defaultMode: String = "terminal"  // "terminal" 或 "panel"
+    var defaultMode: String = "panel"     // "terminal" 或 "panel"
     var autoConnect: Boolean = false
     
     // 终端模式设置
@@ -122,7 +122,7 @@ class ClaudePluginSettings : PersistentStateComponent<ClaudePluginSettings> {
      */
     fun resetToDefaults() {
         claudePath = "claude"
-        defaultMode = "terminal"
+        defaultMode = "panel"
         autoConnect = false
         terminalTimeout = 30
         enableMultiLineCommand = true

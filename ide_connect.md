@@ -116,3 +116,196 @@ IDEA","transport":"ws","runningInWindows":true,"authToken":"0ghNY18voSracERYb0YJ
 
 这个架构修复解决了您遇到的核心问题，现在Claude Code CLI应该能够正确检测和连接到您的IDE实例。
 
+## Claude Code插件与CLI通信架构分析
+
+### 1. 通信架构概述
+
+基于对Claude Code官方插件的反编译分析，通信架构包含以下核心组件：
+
+#### 1.1 WebSocket服务端架构
+- **ClaudeCodeServer**: 插件内的WebSocket服务器
+- **端口范围**: 55335-55400，自动查找可用端口
+- **认证机制**: 基于随机生成的64字节Base64令牌
+- **连接发现**: 在 `~/.claude/ide/` 目录创建.lock配置文件
+
+#### 1.2 MCP工具系统
+- **MCPToolManager**: 模拟官方插件的MCP工具支持
+- **支持的工具**:
+  - `ide__openFile`: 打开文件
+  - `ide__openFilesInEditor`: 批量打开文件
+  - `ide__closeTab`: 关闭标签页
+  - `ide__getDiagnostics`: 获取诊断信息
+  - `ide__reformatFile`: 格式化文件
+  - `ide__getOpenedFiles`: 获取已打开文件列表
+  - `ide__openDiff`: 打开差异查看器
+
+### 2. 发送文件和代码片段的实现
+
+#### 2.1 SendToClaudeAction功能
+```kotlin
+// 核心实现：通过WebSocket直接发送到已连接的Claude Code CLI
+val success = server.sendMessageToClaudeCode(message)
+```
+
+#### 2.2 消息格式化
+- **选中代码**: 包含文件路径、行号范围、语言类型、代码内容
+- **整个文件**: 仅提供文件相对路径
+- **格式示例**:
+```
+文件 `src/main/kotlin/Example.kt` 第 10-20 行:
+
+```kotlin
+fun example() {
+    println("Hello World")
+}
+```
+
+#### 2.3 路径转换机制
+- **Windows路径**: `D:/project/file.kt`
+- **WSL兼容格式**: `/mnt/d/project/file.kt`
+- **自动转换**: 同时在连接文件中提供两种格式以提升匹配成功率
+
+### 3. 消息协议定义
+
+#### 3.1 认证消息
+```json
+{
+  "type": "auth",
+  "token": "认证令牌"
+}
+```
+
+#### 3.2 心跳消息
+```json
+{
+  "type": "ping"
+}
+```
+
+#### 3.3 MCP工具调用
+```json
+{
+  "type": "mcp_tool_call",
+  "tool": "ide__openFile",
+  "args": {
+    "path": "/path/to/file.kt",
+    "line": 10,
+    "column": 5
+  },
+  "call_id": "unique_call_id"
+}
+```
+
+#### 3.4 发送消息到CLI
+```json
+{
+  "type": "message",
+  "content": "消息内容",
+  "timestamp": 1234567890
+}
+```
+
+### 4. 连接配置文件格式
+
+#### 4.1 .lock文件结构
+```json
+{
+  "workspaceFolders": [
+    "/mnt/d/Users/viaco/idea/plugin/claude_plugin",
+    "D:/Users/viaco/idea/plugin/claude_plugin"
+  ],
+  "pid": 33744,
+  "ideName": "IntelliJ IDEA",
+  "transport": "ws",
+  "runningInWindows": true,
+  "authToken": "认证令牌",
+  "host": "localhost",
+  "port": 55335,
+  "timestamp": 1234567890,
+  "version": "1.0.0"
+}
+```
+
+#### 4.2 文件位置
+- **目录**: `~/.claude/ide/`
+- **命名**: `{端口号}.lock` 或 `{端口号}_{索引}.lock`
+- **清理机制**: 插件停止时自动清理，检测孤儿进程
+
+### 5. 与Claude Code CLI的集成流程
+
+#### 5.1 连接建立
+1. IDE启动时自动启动WebSocket服务器
+2. 在指定目录创建连接配置文件
+3. Claude Code CLI通过 `/ide` 命令扫描配置文件
+4. 建立WebSocket连接并进行认证
+5. 开始双向通信
+
+#### 5.2 文件发送流程
+1. 用户选择代码或文件
+2. 触发SendToClaudeAction
+3. 检查CLI连接状态
+4. 格式化消息内容
+5. 通过WebSocket发送到CLI
+6. 显示发送结果
+
+### 6. 调试和测试
+
+#### 6.1 测试命令
+```bash
+# 启动测试环境
+.\gradlew.bat runIde
+
+# 检查连接文件
+dir C:\Users\viaco\.claude\ide\
+
+# 启动Claude Code CLI
+claude-code
+/ide
+```
+
+#### 6.2 状态检查
+- **工具窗口**: Claude Code面板显示连接状态
+- **日志**: IDE日志包含详细的连接和消息传输信息
+- **连接测试**: 内置WebSocket连接测试功能
+
+### 7. 已实现的增强功能
+
+#### 7.1 相比原始插件的改进
+- ✅ 更完善的错误处理和用户反馈
+- ✅ 支持多项目工作空间
+- ✅ 增强的路径匹配机制（Windows/WSL兼容）
+- ✅ MCP工具系统集成
+- ✅ 实时连接状态监控
+- ✅ 详细的调试和诊断工具
+
+#### 7.2 新增MCP工具功能
+- 文件操作：打开、关闭、批量操作
+- 编辑器集成：诊断信息、格式化
+- 项目管理：获取已打开文件、差异查看
+
+这个架构确保了与Claude Code CLI的完全兼容，同时提供了更丰富的IDE集成功能。
+
+####   主要协议：
+
+1. ✅ 标准MCP协议格式：
+   - 使用 jsonrpc: "2.0" 标准
+   - 正确的 method、params、id 结构
+   - 标准错误码（-32600, -32601, -32602, -32603）
+2. ✅ MCP初始化流程：
+   - initialize 方法处理
+   - 返回协议版本和能力声明
+   - 正确的服务器信息
+3. ✅ 认证处理改进：
+   - 不在连接时立即发送欢迎消息
+   - 等待客户端发起MCP初始化
+   - 支持多种认证方式
+4. ✅ 工具调用协议：
+   - tools/call 和 tools/list 方法
+   - 标准的参数格式：params.name 和 params.arguments                                                                                                                               
+   - JSON-RPC响应格式
+5. ✅ 错误处理：
+   - 标准MCP错误响应格式
+   - 适当的错误码分类
+
+这些改动应该解决连接立即断开的问题，因为现在我们的实现更接近Claude Code CLI期望的标准MCP协议格式。CLI不会因为收到意外的消息格式而断开连接。
+

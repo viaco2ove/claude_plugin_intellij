@@ -378,7 +378,7 @@ object TerminalHelper {
 
     /**
      * 激活终端工具窗口（协程版本）
-     * 使用协程提供更好的异步体验
+     * 专门负责激活终端窗口，不创建终端
      */
     suspend fun activateTerminalWindowAsync(project: Project): Boolean {
         return withContext(Dispatchers.Main) {
@@ -390,41 +390,12 @@ object TerminalHelper {
                     if (!toolWindow.isActive) {
                         toolWindow.activate(null)
                         logger.info("终端窗口已激活")
-                    }
-
-                    // 检查是否需要创建新的终端会话
-                    val widgets = terminalManager.terminalWidgets.filterIsInstance<ShellTerminalWidget>()
-                    if (widgets.isEmpty()) {
-                        logger.info("没有终端会话，创建新的")
-                        try {
-                            val workingDirectory = project.basePath ?: "."
-                            val tabName = "Claude Terminal ${System.currentTimeMillis()}"
-                            val newWidget = createTerminalWidgetCompat(terminalManager, workingDirectory, tabName)
-                            logger.info("成功创建新的终端会话: $newWidget, 类型: ${newWidget?.javaClass?.name}")
-                            logger.info("异步创建使用参数: workingDirectory=$workingDirectory, tabName=$tabName")
-                            
-                            // 验证创建是否成功
-                            if (newWidget != null) {
-                                delay(200) // 等待widget完全初始化
-                                val refreshedWidgets = terminalManager.terminalWidgets.filterIsInstance<ShellTerminalWidget>()
-                                logger.info("创建后重新检查，现在有 ${refreshedWidgets.size} 个ShellTerminalWidget")
-                                
-                                // 额外检查新创建的widget类型
-                                if (newWidget is ShellTerminalWidget) {
-                                    logger.info("异步创建的widget确认为ShellTerminalWidget类型")
-                                } else {
-                                    logger.info("异步创建的widget类型: ${newWidget.javaClass.name}")
-                                }
-                            }
-                        } catch (e: Exception) {
-                            logger.warn("创建新终端会话失败", e)
-                        }
                     } else {
-                        logger.info("找到 ${widgets.size} 个现有终端会话")
+                        logger.info("终端窗口已处于激活状态")
                     }
 
-                    // 使用协程延迟确保激活完成，但限制最大等待时间
-                    delay(500)  // 减少延迟时间，提高响应速度
+                    // 简短延迟确保激活完成
+                    delay(200)
                     true
                 } else {
                     logger.warn("Terminal工具窗口不存在或不可用")
