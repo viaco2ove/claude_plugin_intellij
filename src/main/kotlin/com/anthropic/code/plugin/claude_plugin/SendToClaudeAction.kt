@@ -217,12 +217,26 @@ class SendToClaudeAction : AnAction("发送到Claude Code") {
 
     /**
      * 从详细状态中提取已认证连接数
+     * 现在支持检查多种连接状态：authenticated 和 initialized
      */
     private fun extractAuthenticatedConnectionCount(detailedStatus: String): Int {
         return try {
-            val regex = Regex("已认证连接: (\\d+)")
-            val matchResult = regex.find(detailedStatus)
-            matchResult?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            // 首先尝试匹配已认证连接
+            val authRegex = Regex("已认证连接: (\\d+)")
+            val authMatch = authRegex.find(detailedStatus)
+            val authCount = authMatch?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            
+            // 如果没有已认证连接，检查是否有初始化完成的连接
+            if (authCount == 0) {
+                // 直接从服务器获取连接状态，支持 MCP 初始化完成的连接
+                val server = ClaudeCodeServer.getInstance()
+                val validConnections = server.authenticatedConnectionCount() + 
+                                     server.getInitializedConnectionCount()
+                logger.info("检测到有效连接数: $validConnections (已认证: ${server.authenticatedConnectionCount()}, 已初始化: ${server.getInitializedConnectionCount()})")
+                return validConnections
+            }
+            
+            authCount
         } catch (e: Exception) {
             logger.warn("解析认证连接数失败", e)
             0
@@ -242,11 +256,35 @@ class SendToClaudeAction : AnAction("发送到Claude Code") {
     }
 
     /**
-     * 为终端模式格式化消息
+     * 为终端模式格式化消息 - 生成at-mention引用
      */
     private fun formatMessageForTerminal(context: MessageContext): String {
-        // 使用与面板模式相同的格式化逻辑，确保一致性
-        return formatMessageForPanel(context)
+        val file = context.file ?: throw IllegalArgumentException("需要文件信息")
+        
+        val projectPath = context.project.basePath ?: ""
+        val relativePath = getRelativePath(projectPath, file.path)
+        
+        return when {
+            context.hasSelection() -> {
+                // 有选中内容：生成带行号的at-mention引用
+                val editor = context.editor
+                val lineRange = if (editor != null && context.selectedText != null) {
+                    getSelectedLineRange(editor, context.selectedText)
+                } else {
+                    ""
+                }
+                
+                if (lineRange.isNotEmpty()) {
+                    "@${relativePath}#L${lineRange}"
+                } else {
+                    "@${relativePath}"
+                }
+            }
+            else -> {
+                // 无选中内容：生成文件引用
+                "@${relativePath}"
+            }
+        }
     }
 
     /**

@@ -58,7 +58,7 @@
                 class="com.anthropic.code.plugin.claude_plugin.SendToCodexAction"
                 text="发送到codex"
                 description="发送选中代码或文件到codex"
-                icon="AllIcons.Actions.Send">
+                icon="AllIcons.Actions.Upload">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
             <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
             <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>

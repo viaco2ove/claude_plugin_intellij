@@ -45,7 +45,12 @@
       "Read(C:\\Users\\viaco\\.claude\\ide/**)",
       "Read(C:\\Users\\viaco\\.claude\\ide/**)",
       "Read(C:\\Users\\viaco\\.claude\\ide/**)",
-      "Read(C:\\Users\\viaco\\.claude\\ide/**)"
+      "Read(C:\\Users\\viaco\\.claude\\ide/**)",
+      "Bash(.gradlew.bat runIde:*)",
+      "Read(C:\\Users\\viaco\\.claude\\ide/**)",
+      "Read(C:\\Users\\viaco\\.claude\\ide/**)",
+      "Read(C:\\Users\\viaco\\.claude\\ide/**)",
+      "Bash(.gradlew.bat clean:*)"
     ],
     "deny": [],
     "ask": []

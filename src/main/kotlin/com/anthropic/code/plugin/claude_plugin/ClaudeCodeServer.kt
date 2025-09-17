@@ -414,6 +414,21 @@ class ClaudeCodeServer {
                     handleGetAvailableTools(conn, message)
                 }
                 
+                "resources/list" -> {
+                    // 获取可用资源列表
+                    handleResourcesList(conn, message)
+                }
+                
+                "notifications/initialized" -> {
+                    // MCP 初始化完成通知
+                    handleInitializedNotification(conn, message)
+                }
+                
+                "ide_connected" -> {
+                    // IDE 连接通知
+                    handleIdeConnected(conn, message)
+                }
+                
                 // 兼容旧格式
                 "execute_command" -> handleExecuteCommand(conn, message)
                 "get_project_info" -> handleGetProjectInfo(conn)
@@ -491,27 +506,40 @@ class ClaudeCodeServer {
     
     /**
      * 发送消息到连接的Claude Code客户端
+     * 支持发送到已认证(authenticated)和已初始化(initialized)的连接
      */
     fun sendMessageToClaudeCode(message: String): Boolean {
         return try {
-            val authenticatedConnections = activeConnections.filter { it.value == "authenticated" }
+            // 获取所有有效连接（已认证或已初始化）
+            val validConnections = activeConnections.filter { 
+                it.value == "authenticated" || it.value == "initialized" 
+            }
             
-            if (authenticatedConnections.isEmpty()) {
-                logger.warn("没有已认证的Claude Code连接")
+            if (validConnections.isEmpty()) {
+                logger.warn("没有有效的Claude Code连接")
                 return false
             }
             
-            // 发送消息到所有已认证的连接
+            logger.info("找到 ${validConnections.size} 个有效连接，开始发送消息")
+            
+            // 发送消息到所有有效连接
             var successCount = 0
-            authenticatedConnections.keys.forEach { connection ->
+            validConnections.keys.forEach { connection ->
                 try {
                     if (connection.isOpen) {
+                        // 使用官方格式的JSONRPCNotification
                         val messageObj = JsonObject().apply {
-                            addProperty("type", "message")
-                            addProperty("content", message)
-                            addProperty("timestamp", System.currentTimeMillis())
+                            addProperty("jsonrpc", "2.0")
+                            addProperty("method", "at_mentioned")  // 官方使用 "at_mentioned" 而不是 "notifications/at_mentioned"
+                            val params = JsonObject().apply {
+                                addProperty("filePath", message)  // message是at-mention引用
+                                addProperty("timestamp", System.currentTimeMillis())
+                            }
+                            add("params", params)
                         }
-                        connection.send(gson.toJson(messageObj))
+                        val jsonMessage = gson.toJson(messageObj)
+                        logger.info("发送官方格式at_mentioned通知: $message")
+                        connection.send(jsonMessage)
                         successCount++
                     } else {
                         logger.warn("跳过未打开的连接")
@@ -525,7 +553,7 @@ class ClaudeCodeServer {
                 }
             }
             
-            logger.info("消息已发送到 $successCount/${authenticatedConnections.size} 个 Claude Code 连接")
+            logger.info("消息已发送到 $successCount/${validConnections.size} 个 Claude Code 连接")
             successCount > 0
             
         } catch (e: Exception) {
@@ -581,6 +609,18 @@ class ClaudeCodeServer {
 
     /** 是否存在至少一个已认证的 CLI 连接 */
     fun hasAuthenticatedConnection(): Boolean = authenticatedConnectionCount() > 0
+
+    /** 返回已初始化的 CLI 客户端连接数量 */
+    fun getInitializedConnectionCount(): Int {
+        return try {
+            activeConnections.count { it.value == "initialized" }
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    /** 是否存在至少一个有效的 CLI 连接（已认证或已初始化） */
+    fun hasValidConnection(): Boolean = authenticatedConnectionCount() > 0 || getInitializedConnectionCount() > 0
 
     /**
      * 处理MCP初始化
@@ -744,6 +784,65 @@ class ClaudeCodeServer {
             logger.error("获取可用工具列表失败", e)
             val messageId = message?.get("id")?.asString ?: "0"
             sendMCPError(conn, messageId, -32603, "Failed to get available tools: ${e.message}")
+        }
+    }
+    
+    /**
+     * 处理资源列表请求
+     */
+    private fun handleResourcesList(conn: WebSocket, message: JsonObject) {
+        try {
+            val messageId = message.get("id")?.asString ?: "0"
+            
+            // 返回空的资源列表，因为我们主要关注工具功能
+            val response = JsonObject().apply {
+                addProperty("jsonrpc", "2.0")
+                addProperty("id", messageId)
+                
+                val result = JsonObject().apply {
+                    add("resources", com.google.gson.JsonArray())
+                }
+                add("result", result)
+            }
+            
+            if (conn.isOpen) {
+                conn.send(gson.toJson(response))
+                logger.info("已发送资源列表响应")
+            }
+            
+        } catch (e: Exception) {
+            logger.error("处理资源列表请求失败", e)
+            val messageId = message.get("id")?.asString ?: "0"
+            sendMCPError(conn, messageId, -32603, "Failed to get resources list: ${e.message}")
+        }
+    }
+    
+    /**
+     * 处理MCP初始化完成通知
+     */
+    private fun handleInitializedNotification(conn: WebSocket, message: JsonObject) {
+        try {
+            logger.info("收到MCP初始化完成通知")
+            // 这是一个通知，不需要响应
+            // 可以在这里更新连接状态或执行其他初始化后的操作
+        } catch (e: Exception) {
+            logger.error("处理初始化完成通知失败", e)
+        }
+    }
+    
+    /**
+     * 处理IDE连接通知
+     */
+    private fun handleIdeConnected(conn: WebSocket, message: JsonObject) {
+        try {
+            val params = message.getAsJsonObject("params")
+            val pid = params?.get("pid")?.asLong
+            logger.info("收到IDE连接通知，PID: $pid")
+            
+            // 这是一个通知，不需要响应
+            // 可以在这里记录连接的CLI进程信息
+        } catch (e: Exception) {
+            logger.error("处理IDE连接通知失败", e)
         }
     }
 }

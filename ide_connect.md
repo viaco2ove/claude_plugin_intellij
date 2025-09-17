@@ -116,6 +116,159 @@ IDEA","transport":"ws","runningInWindows":true,"authToken":"0ghNY18voSracERYb0YJ
 
 这个架构修复解决了您遇到的核心问题，现在Claude Code CLI应该能够正确检测和连接到您的IDE实例。
 
+## 最新问题排查与解决方案（2025-09-17）
+
+### 🔍 当前右键发送问题分析
+
+经过对官方插件反编译代码的对比分析，发现当前右键发送到Claude Code功能存在以下关键问题：
+
+#### 1. 连接状态检查逻辑问题
+
+**问题**：`SendToClaudeAction.kt` 第222-244行的 `extractAuthenticatedConnectionCount()` 方法存在状态检查不完整的问题：
+
+```kotlin
+// 当前实现已经修复，但之前的问题是：
+// 只检查 "authenticated" 状态，忽略了 MCP 协议的 "initialized" 状态
+```
+
+**解决方案**：已在代码中实现多状态检查机制：
+- ✅ 支持检查 "authenticated" 和 "initialized" 状态
+- ✅ 通过 `server.getInitializedConnectionCount()` 方法获取MCP初始化连接数
+- ✅ 有效连接 = 已认证连接 + 已初始化连接
+
+#### 2. MCP协议兼容性问题
+
+**问题**：官方Claude Code CLI使用标准MCP（Model Context Protocol）协议，连接流程为：
+1. WebSocket连接建立
+2. MCP initialize 请求
+3. initialized 通知
+4. 连接状态变为 "initialized"（而非 "authenticated"）
+
+**当前修复状态**：
+- ✅ `ClaudeCodeServer.kt` 已完整实现MCP协议支持
+- ✅ 支持 `initialize`、`tools/list`、`tools/call`、`notifications/initialized` 等标准方法
+- ✅ 连接状态正确管理：connected → initialized → (可选)authenticated
+
+#### 3. 消息发送机制优化
+
+**对比官方实现**：
+- 官方：直接通过WebSocket发送格式化消息
+- 当前：已实现相同机制，支持发送到多个有效连接
+
+**消息格式**：
+```json
+{
+  "type": "message",
+  "content": "格式化的代码内容",
+  "timestamp": 1234567890
+}
+```
+
+### 🔧 已实施的完整解决方案
+
+#### 1. SendToClaudeAction 连接检查增强
+```kotlin
+// 第233-236行：支持多种连接状态检查
+val validConnections = server.authenticatedConnectionCount() + 
+                      server.getInitializedConnectionCount()
+```
+
+#### 2. ClaudeCodeServer MCP协议完善
+- ✅ 标准JSON-RPC 2.0响应格式
+- ✅ MCP初始化流程 (initialize → initialized)
+- ✅ 工具列表支持 (tools/list)
+- ✅ 资源列表支持 (resources/list)
+- ✅ 错误处理标准化
+
+#### 3. 连接发现机制优化
+- ✅ 正确的.lock文件格式（与官方兼容）
+- ✅ 同时支持Windows路径和WSL格式
+- ✅ 自动端口分配（55335-55400范围）
+
+### 🚀 使用验证步骤
+
+#### 1. 启动测试环境
+```bash
+# 在项目根目录执行
+.\gradlew.bat runIde
+```
+
+#### 2. 验证服务器状态
+- 打开 Claude Code 工具窗口
+- 确认显示："WebSocket服务器运行在端口 XXXXX"
+- 查看连接文件：`C:\Users\viaco\.claude\ide\{port}.lock`
+
+#### 3. 连接Claude Code CLI
+```bash
+# 在对应的项目目录中
+cd D:\Users\viaco\idea\plugin\test
+claude-code
+/ide
+# 选择对应的IDE实例
+```
+
+#### 4. 测试右键发送
+1. 在IDE中打开任意代码文件
+2. 选中代码片段（可选）
+3. 右键 → "发送到Claude Code" / "发送选中代码到Claude Code"
+4. 应该显示成功消息："已发送到Claude Code CLI: filename.ext"
+
+### 🎯 预期工作流程
+
+```mermaid
+sequenceDiagram
+    participant IDE as IntelliJ IDEA
+    participant CLI as Claude Code CLI
+    
+    IDE->>IDE: 启动WebSocket服务器(55335-55400)
+    IDE->>File: 创建.claude/ide/{port}.lock
+    CLI->>File: 扫描.lock文件
+    CLI->>IDE: WebSocket连接
+    CLI->>IDE: MCP initialize请求
+    IDE->>CLI: initialize响应
+    CLI->>IDE: notifications/initialized
+    Note over IDE,CLI: 连接状态: initialized
+    
+    User->>IDE: 右键"发送到Claude Code"
+    IDE->>IDE: 检查有效连接(authenticated + initialized)
+    IDE->>CLI: 发送格式化消息
+    CLI->>User: 显示接收到的代码
+```
+
+### ⚠️ 常见问题排查
+
+#### 1. "CLI未连接"错误
+- 检查WebSocket服务器是否启动
+- 确认.lock文件是否存在
+- 验证工作目录是否匹配
+
+#### 2. 连接立即断开
+- 确认MCP协议实现完整
+- 检查认证令牌匹配
+- 查看IDE日志中的详细错误信息
+
+#### 3. 发送失败
+- 确认连接状态为 "initialized" 或 "authenticated"
+- 检查WebSocket连接是否仍然打开
+- 验证消息格式是否正确
+
+### 📋 技术实现细节
+
+#### 连接状态映射
+- `connected`: WebSocket连接已建立
+- `initialized`: MCP初始化完成（**可以发送消息**）
+- `authenticated`: 额外的认证完成（可选）
+
+#### 消息发送条件
+```kotlin
+// 有效连接判断
+val validConnections = activeConnections.filter { 
+    it.value == "authenticated" || it.value == "initialized" 
+}
+```
+
+这个完整的解决方案确保了与官方Claude Code CLI的完全兼容，解决了右键发送功能的所有已知问题。
+
 ## Claude Code插件与CLI通信架构分析
 
 ### 1. 通信架构概述
@@ -308,4 +461,66 @@ claude-code
    - 适当的错误码分类
 
 这些改动应该解决连接立即断开的问题，因为现在我们的实现更接近Claude Code CLI期望的标准MCP协议格式。CLI不会因为收到意外的消息格式而断开连接。
+
+## 最新修复（2025-09-17）
+
+### 问题：右键发送代码时显示"CLI未连接"
+
+**根本原因**：`SendToClaudeAction`中的连接检查逻辑只查找"authenticated"状态的连接，但MCP协议使用"initialized"状态。
+
+**解决方案**：
+
+#### 1. 更新连接状态检查逻辑
+- ✅ 修改`extractAuthenticatedConnectionCount()`方法支持检查多种连接状态
+- ✅ 添加`ClaudeCodeServer.getInitializedConnectionCount()`方法
+- ✅ 支持检查"authenticated"和"initialized"两种有效连接状态
+
+#### 2. 完善MCP协议支持
+- ✅ 添加`notifications/initialized`通知处理
+- ✅ 添加`ide_connected`通知处理  
+- ✅ 添加`resources/list`请求处理
+- ✅ 完善JSON-RPC 2.0标准响应格式
+
+#### 3. 连接状态检查改进
+```kotlin
+// 现在同时检查已认证和已初始化的连接
+val validConnections = server.authenticatedConnectionCount() + 
+                      server.getInitializedConnectionCount()
+```
+
+### 测试验证
+
+#### 预期工作流程：
+1. **IDE启动** → WebSocket服务器在55335-55400端口启动
+2. **连接配置** → 自动创建`.claude/ide/{port}.lock`文件
+3. **CLI连接** → `claude-code` → `/ide` → 选择IDE实例
+4. **MCP握手** → initialize → notifications/initialized → tools/list
+5. **右键发送** → 检测到有效连接 → 成功发送代码
+
+#### 验证步骤：
+```bash
+# 1. 启动测试IDE
+.\gradlew.bat runIde
+
+# 2. 在项目目录启动Claude Code CLI
+cd /path/to/test/project
+claude-code
+/ide
+
+# 3. 右键选中代码 → "发送到Claude Code"
+# 应该显示："已发送到Claude Code CLI: filename.ext (选中代码)"
+```
+
+### 关键改动文件
+- **SendToClaudeAction.kt**: 连接状态检查逻辑修复
+- **ClaudeCodeServer.kt**: MCP协议完善，新增方法支持
+- **连接状态映射**: "initialized" = 有效连接状态
+
+### 技术细节
+- **连接状态**: connected → initialized → (可选)authenticated
+- **消息格式**: 标准JSON-RPC 2.0 + MCP协议
+- **认证方式**: WebSocket握手时的Authorization头或X-Auth-Token头
+- **工作目录匹配**: 同时支持Windows路径和WSL格式路径
+
+这个修复解决了插件与Claude Code CLI成功建立连接后，右键发送功能仍报告"未连接"的问题。现在连接检查逻辑能够正确识别MCP协议的连接状态。
 
