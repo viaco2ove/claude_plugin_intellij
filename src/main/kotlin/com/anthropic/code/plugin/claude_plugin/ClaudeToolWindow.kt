@@ -39,7 +39,7 @@ class ClaudeToolWindow(private val project: Project) {
     private val terminalButton = JButton("Claude 终端")
     private val ideCheckButton = JButton("检查IDE连接")
     private val serverStatusButton = JButton("服务器状态")
-    private val refreshButton = JButton("刷新")
+    private val refreshButton = JButton("刷新状态")
     private val openProjectButton = JButton("打开项目目录")
     private val reconnectButton = JButton("重新连接服务器")
     private val testWebSocketButton = JButton("测试WebSocket")
@@ -71,6 +71,17 @@ class ClaudeToolWindow(private val project: Project) {
         }.start()
     }
 
+    /**
+     * 隐藏掉一些没啥用的功能
+     */
+    private fun hideSomeBtn() {
+        disconnectButton.isVisible = false
+        ideCheckButton.isVisible = false
+        serverStatusButton.isVisible= false
+        openProjectButton.isVisible= false
+        reconnectButton.isVisible= false
+        testWebSocketButton.isVisible= false
+    }
     fun getContent(): JComponent {
         val panel = JPanel(BorderLayout())
         
@@ -116,7 +127,8 @@ class ClaudeToolWindow(private val project: Project) {
         panel.add(topContainer, BorderLayout.NORTH)
         panel.add(scrollPane, BorderLayout.CENTER)
         panel.add(bottomPanel, BorderLayout.SOUTH)
-        
+
+        hideSomeBtn()
         return panel
     }
 

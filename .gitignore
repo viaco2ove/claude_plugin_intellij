@@ -43,3 +43,4 @@ bin/
 /.res/
 /decompiled_jars/
 .res/
+/.kotlin/
