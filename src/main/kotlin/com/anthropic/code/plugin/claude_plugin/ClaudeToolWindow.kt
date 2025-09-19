@@ -6,7 +6,6 @@ import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.content.ContentFactory
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.wm.ToolWindowManager
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -43,17 +42,13 @@ class ClaudeToolWindow(private val project: Project) {
     private val openProjectButton = JButton("打开项目目录")
     private val reconnectButton = JButton("重新连接服务器")
     private val testWebSocketButton = JButton("测试WebSocket")
-    private val modeComboBox = JComboBox(arrayOf("终端模式", "面板模式"))
     private val statusLabel = JLabel("状态: 未验证")
     private val chatArea = JTextArea(20, 50)
-    private val inputField = JTextField(50)
-    private val sendButton = JButton("发送")
 
     init {
         setupUI()
         setupListeners()
         disconnectButton.isEnabled = false
-        sendButton.isEnabled = false
         
         // 启动Claude Code WebSocket服务器
         startClaudeCodeServer()
@@ -88,8 +83,6 @@ class ClaudeToolWindow(private val project: Project) {
         // 状态面板 - 第一行
         val statusPanel = JPanel(FlowLayout(FlowLayout.LEFT))
         statusPanel.add(statusLabel)
-        statusPanel.add(JLabel(" | 模式:"))
-        statusPanel.add(modeComboBox)
         
         // 连接控制面板 - 第二行
         val controlPanel = JPanel(FlowLayout(FlowLayout.LEFT))
@@ -119,21 +112,19 @@ class ClaudeToolWindow(private val project: Project) {
         chatArea.lineWrap = true
         val scrollPane = JScrollPane(chatArea)
         
-        // 输入区域
-        val bottomPanel = JPanel(BorderLayout())
-        bottomPanel.add(inputField, BorderLayout.CENTER)
-        bottomPanel.add(sendButton, BorderLayout.EAST)
-        
         panel.add(topContainer, BorderLayout.NORTH)
         panel.add(scrollPane, BorderLayout.CENTER)
-        panel.add(bottomPanel, BorderLayout.SOUTH)
 
         hideSomeBtn()
         return panel
     }
 
     private fun setupUI() {
-        chatArea.text = "欢迎使用Claude Code插件!\n\n"
+        chatArea.text = "欢迎使用Claude Code插件!\n\n" +
+                "使用方法：\n" +
+                "1. 点击'验证Claude Code'连接终端模式\n" +
+                "2. 点击'Claude 终端'打开Claude Code终端\n" +
+                "3. 在编辑器中右键选择'发送到Claude'发送代码\n\n"
         
         // 启动时显示服务器状态
         refreshConnectionStatus()
@@ -141,71 +132,34 @@ class ClaudeToolWindow(private val project: Project) {
 
     private fun setupListeners() {
         connectButton.addActionListener {
-            val settings = ClaudePluginSettings.getInstance()
+            // 终端模式：验证Claude命令
+            appendToChatArea("正在验证Claude Code可用性...\n")
             
-            if (settings.isPanelMode()) {
-                // 面板模式：检查WebSocket服务器状态
-                appendToChatArea("检查WebSocket服务器状态...\n")
+            Thread {
+                val claudePath = findClaudeCommand()
+                val success = service.startClaudeCode(claudePath)
                 
-                Thread {
-                    val serverInfo = server.getServerInfo()
-                    SwingUtilities.invokeLater {
-                        if (serverInfo.contains("运行在端口")) {
-                            connectButton.isEnabled = false
-                            disconnectButton.isEnabled = true
-                            sendButton.isEnabled = true
-                            statusLabel.text = "状态: WebSocket已就绪"
-                            appendToChatArea("WebSocket服务器运行正常！\n")
-                            appendToChatArea("等待Claude Code CLI连接（使用 /ide 命令）...\n\n")
-                        } else {
-                            appendToChatArea("WebSocket服务器未启动，请重启IDE\n\n")
-                        }
-                    }
-                }.start()
-            } else {
-                // 终端模式：验证Claude命令
-                appendToChatArea("正在验证Claude Code可用性...\n")
-                
-                Thread {
-                    val claudePath = findClaudeCommand()
-                    val success = service.startClaudeCode(claudePath)
+                SwingUtilities.invokeLater {
+                    appendToChatArea("检测到路径: $claudePath\n")
                     
-                    SwingUtilities.invokeLater {
-                        appendToChatArea("检测到路径: $claudePath\n")
-                        
-                        if (success && service.isConnected()) {
-                            connectButton.isEnabled = false
-                            disconnectButton.isEnabled = true
-                            sendButton.isEnabled = true
-                            statusLabel.text = "状态: 已验证"
-                            appendToChatArea("Claude Code验证成功！现在可以发送消息。\n\n")
-                        } else {
-                            appendToChatArea("验证失败，请确保已安装Claude Code并添加到PATH环境变量\n\n")
-                        }
+                    if (success && service.isConnected()) {
+                        connectButton.isEnabled = false
+                        disconnectButton.isEnabled = true
+                        statusLabel.text = "状态: 已验证"
+                        appendToChatArea("Claude Code验证成功！现在可以发送消息。\n\n")
+                    } else {
+                        appendToChatArea("验证失败，请确保已安装Claude Code并添加到PATH环境变量\n\n")
                     }
-                }.start()
-            }
+                }
+            }.start()
         }
 
         disconnectButton.addActionListener {
             service.stopClaudeCode()
             connectButton.isEnabled = true
             disconnectButton.isEnabled = false
-            sendButton.isEnabled = false
             statusLabel.text = "状态: 未验证"
             appendToChatArea("已重置Claude Code状态\n\n")
-        }
-
-        sendButton.addActionListener {
-            val message = inputField.text.trim()
-            if (message.isNotEmpty()) {
-                sendMessage(message)
-                inputField.text = ""
-            }
-        }
-
-        inputField.addActionListener {
-            sendButton.doClick()
         }
         
         settingsButton.addActionListener {
@@ -239,61 +193,6 @@ class ClaudeToolWindow(private val project: Project) {
         
         testWebSocketButton.addActionListener {
             testWebSocketConnection()
-        }
-        
-        // 从设置中加载默认模式
-        val settings = ClaudePluginSettings.getInstance()
-        modeComboBox.selectedIndex = if (settings.defaultMode == "terminal") 0 else 1
-        
-        // 当模式改变时更新设置
-        modeComboBox.addActionListener {
-            val newMode = if (modeComboBox.selectedIndex == 0) "terminal" else "panel"
-            settings.defaultMode = newMode
-        }
-    }
-
-    private fun sendMessage(message: String) {
-        appendToChatArea("你: $message\n")
-        
-        val settings = ClaudePluginSettings.getInstance()
-        
-        if (settings.isPanelMode()) {
-            // 面板模式：直接通过WebSocket发送给已连接的Claude Code CLI
-            Thread {
-                try {
-                    val success = server.sendMessageToClaudeCode(message)
-                    SwingUtilities.invokeLater {
-                        if (success) {
-                            appendToChatArea("✓ 消息已发送到Claude Code CLI\n\n")
-                        } else {
-                            appendToChatArea("✗ 发送失败：没有连接的Claude Code CLI\n请确保Claude Code CLI已通过/ide命令连接\n\n")
-                        }
-                    }
-                } catch (e: Exception) {
-                    SwingUtilities.invokeLater {
-                        appendToChatArea("错误: ${e.message}\n\n")
-                    }
-                }
-            }.start()
-        } else {
-            // 终端模式：使用Claude Code Service
-            Thread {
-                try {
-                    // 同步调用
-                    val response = runBlocking { service.sendMessage(message) }
-                    SwingUtilities.invokeLater {
-                        if (response != null) {
-                            appendToChatArea("Claude: $response\n\n")
-                        } else {
-                            appendToChatArea("Claude: [发送失败]\n\n")
-                        }
-                    }
-                } catch (e: Exception) {
-                    SwingUtilities.invokeLater {
-                        appendToChatArea("错误: ${e.message}\n\n")
-                    }
-                }
-            }.start()
         }
     }
 
@@ -402,60 +301,23 @@ class ClaudeToolWindow(private val project: Project) {
                 return
             }
             
-            appendToChatArea("✅ 终端可用，正在打开并执行命令...\n")
+            appendToChatArea("✅ 终端可用，正在创建Claude专用终端...\n")
             
-            // 使用协程执行终端操作，保留详细的调试信息
+            // 使用协程创建新的Claude终端
             coroutineScope.launch {
                 try {
-                    // 异步激活终端窗口
-                    appendToChatArea("📋 步骤1: 激活终端窗口\n")
-                    val activated = TerminalHelper.activateTerminalWindowAsync(project)
+                    appendToChatArea("📋 步骤1: 创建Claude专用终端\n")
+                    val terminalWidget = TerminalHelper.createNewTerminalWithCommand(project, claudePath, "Claude Terminal")
                     
                     SwingUtilities.invokeLater {
-                        appendToChatArea("✅ 终端激活结果: $activated\n")
-                    }
-                    
-                    if (!activated) {
-                        SwingUtilities.invokeLater {
-                            appendToChatArea("❌ 无法激活终端窗口\n")
-                            appendToChatArea("💾 命令已复制到剪贴板: $claudePath\n")
-                            appendToChatArea("📝 请手动打开终端并粘贴执行\n\n")
-                            
-                            // 复制到剪贴板作为备用
-                            try {
-                                val clipboard = java.awt.Toolkit.getDefaultToolkit().systemClipboard
-                                val stringSelection = java.awt.datatransfer.StringSelection(claudePath)
-                                clipboard.setContents(stringSelection, null)
-                            } catch (e: Exception) {
-                                appendToChatArea("⚠️ 复制到剪贴板失败: ${e.message}\n")
-                            }
-                        }
-                        return@launch
-                    }
-                    
-                    // 等待终端完全初始化
-                    delay(1000)
-                    
-                    // 发送命令到终端
-                    SwingUtilities.invokeLater {
-                        appendToChatArea("📋 步骤2: 发送Claude命令到终端\n")
-                    }
-                    
-                    val result = TerminalHelper.sendToActiveTerminalAsync(project, claudePath)
-                    
-                    // 在EDT线程中更新UI
-                    SwingUtilities.invokeLater {
-                        appendToChatArea("📊 命令发送结果: $result\n")
-                        appendToChatArea("✅ 发送成功: ${result.isSuccess()}\n")
-                        
-                        if (result.isSuccess()) {
-                            appendToChatArea("🎉 成功在终端中执行: $claudePath\n")
-                            appendToChatArea("📺 Claude Code应该正在启动，请查看终端输出\n")
+                        if (terminalWidget != null) {
+                            appendToChatArea("🎉 成功创建Claude专用终端！\n")
+                            appendToChatArea("📺 终端标签页: 'Claude Terminal'\n")
                             appendToChatArea("💡 启动后使用 /ide 命令连接到IDE\n\n")
                         } else {
-                            appendToChatArea("❌ 自动执行失败: ${result.getErrorMessage()}\n")
+                            appendToChatArea("❌ 创建Claude终端失败\n")
                             appendToChatArea("💾 已将命令复制到剪贴板: $claudePath\n")
-                            appendToChatArea("📝 请手动在终端中粘贴 (Ctrl+V) 并回车\n\n")
+                            appendToChatArea("📝 请手动打开新终端标签并粘贴执行\n\n")
                             
                             // 备用方案：复制到剪贴板
                             try {
@@ -469,7 +331,7 @@ class ClaudeToolWindow(private val project: Project) {
                     }
                 } catch (e: Exception) {
                     SwingUtilities.invokeLater {
-                        appendToChatArea("💥 终端操作异常: ${e.message}\n")
+                        appendToChatArea("💥 创建Claude终端异常: ${e.message}\n")
                         appendToChatArea("📝 请手动打开终端并执行: $claudePath\n\n")
                     }
                 }

@@ -110,6 +110,8 @@ object TerminalHelper {
         }
     }
 
+    
+
     /**
      * 获取或创建终端widget
      * 使用现代API优先获取现有的终端，如果没有则创建新的
@@ -289,6 +291,161 @@ object TerminalHelper {
 
 
     /**
+     * 在任意类型的终端中执行命令
+     * 支持ShellTerminalWidget和JBTerminalWidget等
+     */
+    private fun executeCommandInAnyTerminal(terminalWidget: Any, command: String) {
+        try {
+            logger.info("开始在终端执行命令: $command")
+            logger.info("目标widget类型: ${terminalWidget.javaClass.name}")
+            
+            when (terminalWidget) {
+                is ShellTerminalWidget -> {
+                    // 使用原有的ShellTerminalWidget处理方式
+                    executeCommandInTerminal(terminalWidget, command)
+                }
+                else -> {
+                    // 处理其他类型的widget（如JBTerminalWidget$TerminalWidgetBridge）
+                    executeCommandInGenericTerminal(terminalWidget, command)
+                }
+            }
+            
+        } catch (e: Exception) {
+            logger.error("在任意终端执行命令失败: ${e.message}", e)
+            throw e
+        }
+    }
+    
+    /**
+     * 在通用终端widget中执行命令
+     */
+    private fun executeCommandInGenericTerminal(terminalWidget: Any, command: String) {
+        try {
+            logger.info("尝试在通用终端执行命令: $command")
+            
+            // 方法1: 尝试executeCommand方法
+            try {
+                val executeMethod = terminalWidget.javaClass.getMethod("executeCommand", String::class.java)
+                executeMethod.invoke(terminalWidget, command)
+                logger.info("通过executeCommand方法成功执行")
+                return
+            } catch (e: Exception) {
+                logger.debug("executeCommand方法失败: ${e.message}")
+            }
+            
+            // 方法2: 尝试sendText方法
+            try {
+                val sendTextMethod = terminalWidget.javaClass.getMethod("sendText", String::class.java)
+                sendTextMethod.invoke(terminalWidget, command)
+                logger.info("通过sendText方法成功执行")
+                return
+            } catch (e: Exception) {
+                logger.debug("sendText方法失败: ${e.message}")
+            }
+            
+            // 方法3: 尝试通过内部terminal对象
+            try {
+                if (terminalWidget.javaClass.name.contains("JBTerminalWidget")) {
+                    val terminalField = terminalWidget.javaClass.getDeclaredField("terminal")
+                        ?: terminalWidget.javaClass.superclass?.getDeclaredField("terminal")
+                    
+                    terminalField?.let { field ->
+                        field.isAccessible = true
+                        val terminal = field.get(terminalWidget)
+                        if (terminal != null) {
+                            // 尝试在terminal对象上执行命令
+                            executeCommandOnTerminalObject(terminal, command)
+                            logger.info("通过terminal对象成功执行")
+                            return
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                logger.debug("通过terminal对象执行失败: ${e.message}")
+            }
+            
+            // 方法4: 尝试通过输入流写入
+            try {
+                val inputStreamField = terminalWidget.javaClass.getDeclaredField("inputStream")
+                    ?: terminalWidget.javaClass.getDeclaredField("myInputStream")
+                    
+                inputStreamField?.let { field ->
+                    field.isAccessible = true
+                    val inputStream = field.get(terminalWidget)
+                    if (inputStream != null) {
+                        // 通过反射调用写入方法
+                        val writeMethod = inputStream.javaClass.getMethod("write", ByteArray::class.java)
+                        writeMethod.invoke(inputStream, (command + "\n").toByteArray())
+                        logger.info("通过输入流成功执行")
+                        return
+                    }
+                }
+            } catch (e: Exception) {
+                logger.debug("通过输入流执行失败: ${e.message}")
+            }
+            
+            logger.error("所有通用终端执行方法都失败了")
+            throw RuntimeException("无法在通用终端widget中执行命令")
+            
+        } catch (e: Exception) {
+            logger.error("通用终端执行命令失败", e)
+            throw e
+        }
+    }
+    
+    /**
+     * 在terminal对象上执行命令
+     */
+    private fun executeCommandOnTerminalObject(terminal: Any, command: String) {
+        val possibleMethods = listOf(
+            "executeCommand" to arrayOf(String::class.java),
+            "sendText" to arrayOf(String::class.java),
+            "write" to arrayOf(String::class.java),
+            "processInput" to arrayOf(String::class.java)
+        )
+        
+        for ((methodName, paramTypes) in possibleMethods) {
+            try {
+                val method = terminal.javaClass.getMethod(methodName, *paramTypes)
+                method.invoke(terminal, command)
+                logger.info("通过terminal对象的${methodName}方法成功执行")
+                return
+            } catch (e: Exception) {
+                logger.debug("terminal对象的${methodName}方法失败: ${e.message}")
+            }
+        }
+        
+        throw RuntimeException("无法在terminal对象上执行命令")
+    }
+    
+    /**
+     * 在任意类型的终端中异步执行命令
+     */
+    private suspend fun executeCommandInAnyTerminalAsync(terminalWidget: Any, command: String) {
+        withContext(Dispatchers.Main) {
+            try {
+                logger.info("开始异步在终端执行命令: $command")
+                logger.info("目标widget类型: ${terminalWidget.javaClass.name}")
+                
+                when (terminalWidget) {
+                    is ShellTerminalWidget -> {
+                        // 使用原有的ShellTerminalWidget异步处理方式
+                        executeCommandInTerminalAsync(terminalWidget, command)
+                    }
+                    else -> {
+                        // 异步处理其他类型的widget
+                        executeCommandInGenericTerminal(terminalWidget, command)
+                    }
+                }
+                
+            } catch (e: Exception) {
+                logger.error("异步在任意终端执行命令失败: ${e.message}", e)
+                throw e
+            }
+        }
+    }
+    
+    /**
      * 在终端中异步执行命令
      * 使用协程替代Thread.sleep，提供更好的异步体验
      */
@@ -425,6 +582,438 @@ object TerminalHelper {
             } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
                 logger.error("同步激活终端超时")
                 false
+            }
+        }
+    }
+    
+    /**
+     * 获取所有终端的标题列表
+     * 返回Map: 标题 -> Any (支持多种终端widget类型)
+     */
+    fun getAllTerminalTitles(project: Project): Map<String, Any> {
+        return try {
+            if (!isTerminalPluginAvailable(project)) {
+                logger.warn("终端插件不可用，无法获取终端列表")
+                return emptyMap()
+            }
+            
+            val terminalManager = TerminalToolWindowManager.getInstance(project)
+            val allWidgets = terminalManager.terminalWidgets
+            val shellWidgets = allWidgets.filterIsInstance<ShellTerminalWidget>()
+            
+            logger.info("总共获取到 ${allWidgets.size} 个widget，其中 ${shellWidgets.size} 个是ShellTerminalWidget")
+            
+            val titleMap = mutableMapOf<String, Any>()
+            
+            // 优先处理ShellTerminalWidget
+            shellWidgets.forEachIndexed { index, widget ->
+                try {
+                    val title = getTerminalTitleFromShellWidget(widget) ?: generateFallbackTitle(index, "Shell")
+                    titleMap[title] = widget
+                    logger.info("ShellWidget[$index]: 标题='$title'")
+                } catch (e: Exception) {
+                    logger.warn("获取ShellWidget[$index]标题失败: ${e.message}")
+                    titleMap["Shell终端 ${index + 1}"] = widget
+                }
+            }
+            
+            // 处理其他类型的widget（如JBTerminalWidget$TerminalWidgetBridge）
+            val otherWidgets = allWidgets.filterNot { it is ShellTerminalWidget }
+            otherWidgets.forEachIndexed { index, widget ->
+                try {
+                    val title = getTerminalTitleFromGenericWidget(widget) ?: generateFallbackTitle(index, "Terminal")
+                    titleMap[title] = widget
+                    logger.info("GenericWidget[$index]: 标题='$title', 类型=${widget?.javaClass?.name}")
+                } catch (e: Exception) {
+                    logger.warn("获取GenericWidget[$index]标题失败: ${e.message}")
+                    titleMap["终端 ${index + 1}"] = widget
+                }
+            }
+            
+            logger.info("成功获取 ${titleMap.size} 个终端标题: ${titleMap.keys}")
+            titleMap
+            
+        } catch (e: Exception) {
+            logger.error("获取终端标题列表失败", e)
+            emptyMap()
+        }
+    }
+    
+    /**
+     * 生成备用标题
+     */
+    private fun generateFallbackTitle(index: Int, type: String): String {
+        return "${type}终端 ${index + 1}"
+    }
+    
+    /**
+     * 从ShellTerminalWidget获取标题
+     */
+    private fun getTerminalTitleFromShellWidget(widget: ShellTerminalWidget): String? {
+        return getTerminalTitle(widget)
+    }
+    
+    /**
+     * 从通用widget获取标题（支持JBTerminalWidget等）
+     */
+    private fun getTerminalTitleFromGenericWidget(widget: Any?): String? {
+        return try {
+            if (widget == null) return null
+            
+            logger.info("开始获取通用widget标题，类型: ${widget.javaClass.name}")
+            
+            // 方法1: 尝试getPresentableName方法
+            try {
+                val presentableNameMethod = widget.javaClass.getMethod("getPresentableName")
+                val presentableName = presentableNameMethod.invoke(widget) as? String
+                if (!presentableName.isNullOrBlank()) {
+                    logger.info("通过getPresentableName获取标题: $presentableName")
+                    return presentableName
+                }
+            } catch (e: Exception) {
+                logger.debug("getPresentableName方法失败: ${e.message}")
+            }
+            
+            // 方法2: 尝试常见的标题字段
+            val possibleFields = listOf("myTabName", "tabName", "title", "name", "myName", "myPresentableName")
+            for (fieldName in possibleFields) {
+                try {
+                    val field = widget.javaClass.getDeclaredField(fieldName)
+                    field.isAccessible = true
+                    val value = field.get(widget) as? String
+                    if (!value.isNullOrBlank()) {
+                        logger.info("通过字段'$fieldName'获取标题: $value")
+                        return value
+                    }
+                } catch (e: Exception) {
+                    // 继续尝试下一个字段
+                }
+            }
+            
+            // 方法3: 尝试从JBTerminalWidget的内部获取
+            try {
+                // JBTerminalWidget$TerminalWidgetBridge可能有特殊的获取方式
+                if (widget.javaClass.name.contains("JBTerminalWidget")) {
+                    // 尝试获取terminal字段
+                    val terminalField = widget.javaClass.getDeclaredField("terminal") 
+                        ?: widget.javaClass.superclass?.getDeclaredField("terminal")
+                        ?: widget.javaClass.getDeclaredField("myTerminal")
+                    
+                    terminalField?.let { field ->
+                        field.isAccessible = true
+                        val terminal = field.get(widget)
+                        if (terminal != null) {
+                            // 从terminal对象获取标题
+                            val titleFromTerminal = getTerminalTitleFromObject(terminal)
+                            if (!titleFromTerminal.isNullOrBlank()) {
+                                logger.info("从terminal对象获取标题: $titleFromTerminal")
+                                return titleFromTerminal
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                logger.debug("从JBTerminalWidget获取标题失败: ${e.message}")
+            }
+            
+            // 方法4: toString解析
+            val widgetStr = widget.toString()
+            logger.info("Widget toString: $widgetStr")
+            
+            val patterns = listOf(
+                """name[=:]?\s*([^,\]]+)""".toRegex(RegexOption.IGNORE_CASE),
+                """title[=:]?\s*([^,\]]+)""".toRegex(RegexOption.IGNORE_CASE),
+                """tab[=:]?\s*([^,\]]+)""".toRegex(RegexOption.IGNORE_CASE)
+            )
+            
+            for (pattern in patterns) {
+                val match = pattern.find(widgetStr)
+                if (match != null) {
+                    val extracted = match.groupValues[1].trim()
+                    if (extracted.isNotBlank()) {
+                        logger.info("从toString解析获取标题: $extracted")
+                        return extracted
+                    }
+                }
+            }
+            
+            logger.warn("所有方法都无法获取通用widget标题")
+            null
+            
+        } catch (e: Exception) {
+            logger.error("获取通用widget标题时发生严重错误", e)
+            null
+        }
+    }
+    
+    /**
+     * 从任意对象获取终端标题
+     */
+    private fun getTerminalTitleFromObject(obj: Any): String? {
+        return try {
+            val possibleMethods = listOf("getName", "getTitle", "getPresentableName")
+            for (methodName in possibleMethods) {
+                try {
+                    val method = obj.javaClass.getMethod(methodName)
+                    val result = method.invoke(obj) as? String
+                    if (!result.isNullOrBlank()) {
+                        return result
+                    }
+                } catch (e: Exception) {
+                    // 继续下一个方法
+                }
+            }
+            null
+        } catch (e: Exception) {
+            null
+        }
+    }
+    
+    /**
+     * 获取单个终端的标题
+     * 尝试多种方法获取终端标题
+     */
+    private fun getTerminalTitle(widget: ShellTerminalWidget): String? {
+        return try {
+            logger.info("开始获取终端标题，widget类型: ${widget.javaClass.name}")
+            
+            // 方法1: 尝试通过TerminalWidget的presentableName方法
+            try {
+                val presentableNameMethod = widget.javaClass.getMethod("getPresentableName")
+                val presentableName = presentableNameMethod.invoke(widget) as? String
+                if (!presentableName.isNullOrBlank()) {
+                    logger.info("通过getPresentableName获取标题: $presentableName")
+                    return presentableName
+                }
+            } catch (e: Exception) {
+                logger.debug("getPresentableName方法失败: ${e.message}")
+            }
+            
+            // 方法2: 尝试通过反射获取各种可能的字段
+            val possibleFields = listOf("myTabName", "tabName", "title", "name", "myName", "myPresentableName")
+            for (fieldName in possibleFields) {
+                try {
+                    val field = widget.javaClass.getDeclaredField(fieldName)
+                    field.isAccessible = true
+                    val value = field.get(widget) as? String
+                    if (!value.isNullOrBlank()) {
+                        logger.info("通过字段'$fieldName'获取标题: $value")
+                        return value
+                    }
+                } catch (e: NoSuchFieldException) {
+                    logger.debug("字段'$fieldName'不存在")
+                } catch (e: Exception) {
+                    logger.debug("获取字段'$fieldName'失败: ${e.message}")
+                }
+            }
+            
+            // 方法3: 尝试从父类或接口获取
+            try {
+                val allFields = widget.javaClass.declaredFields
+                logger.info("所有可用字段: ${allFields.map { it.name }}")
+                
+                for (field in allFields) {
+                    if (field.name.contains("name", ignoreCase = true) || 
+                        field.name.contains("title", ignoreCase = true)) {
+                        try {
+                            field.isAccessible = true
+                            val value = field.get(widget)
+                            if (value is String && value.isNotBlank()) {
+                                logger.info("通过字段扫描'${field.name}'获取标题: $value")
+                                return value
+                            }
+                        } catch (e: Exception) {
+                            logger.debug("获取字段'${field.name}'失败: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                logger.debug("字段扫描失败: ${e.message}")
+            }
+            
+            // 方法4: 尝试通过toString解析
+            val widgetStr = widget.toString()
+            logger.info("Widget toString: $widgetStr")
+            
+            // 尝试从toString中提取标题信息
+            val patterns = listOf(
+                """name[=:]?\s*([^,\]]+)""".toRegex(RegexOption.IGNORE_CASE),
+                """title[=:]?\s*([^,\]]+)""".toRegex(RegexOption.IGNORE_CASE),
+                """tab[=:]?\s*([^,\]]+)""".toRegex(RegexOption.IGNORE_CASE)
+            )
+            
+            for (pattern in patterns) {
+                val match = pattern.find(widgetStr)
+                if (match != null) {
+                    val extracted = match.groupValues[1].trim()
+                    if (extracted.isNotBlank()) {
+                        logger.info("从toString解析获取标题: $extracted")
+                        return extracted
+                    }
+                }
+            }
+            
+            logger.warn("所有方法都无法获取终端标题")
+            null
+            
+        } catch (e: Exception) {
+            logger.error("获取终端标题时发生严重错误", e)
+            null
+        }
+    }
+    
+    /**
+     * 根据终端标题发送消息
+     * @param project 项目实例
+     * @param terminalTitle 终端标题（部分匹配）
+     * @param message 要发送的消息
+     * @return 发送结果
+     */
+    fun sendToTerminalByTitle(project: Project, terminalTitle: String, message: String): TerminalResult {
+        return try {
+            logger.info("尝试发送消息到终端'$terminalTitle': ${message.take(50)}...")
+            
+            if (!isTerminalPluginAvailable(project)) {
+                logger.warn("终端插件不可用")
+                return TerminalResult.NO_TERMINAL_PLUGIN
+            }
+            
+            val terminalTitles = getAllTerminalTitles(project)
+            if (terminalTitles.isEmpty()) {
+                logger.warn("没有找到任何终端")
+                return TerminalResult.NO_ACTIVE_TERMINAL
+            }
+            
+            // 查找匹配的终端（支持部分匹配，忽略大小写）
+            val matchingTerminal = terminalTitles.entries.find { (title, _) ->
+                title.contains(terminalTitle, ignoreCase = true)
+            }
+            
+            if (matchingTerminal == null) {
+                logger.warn("没有找到标题包含'$terminalTitle'的终端")
+                logger.info("可用的终端标题: ${terminalTitles.keys}")
+                return TerminalResult.ERROR("未找到标题包含'$terminalTitle'的终端。可用终端: ${terminalTitles.keys.joinToString(", ")}")
+            }
+            
+            val (foundTitle, terminalWidget) = matchingTerminal
+            logger.info("找到匹配终端: '$foundTitle'")
+            
+            // 执行命令 - 支持多种widget类型
+            executeCommandInAnyTerminal(terminalWidget, message)
+            logger.info("成功发送消息到终端'$foundTitle'")
+            
+            TerminalResult.SUCCESS
+            
+        } catch (e: Exception) {
+            logger.error("按标题发送到终端失败", e)
+            TerminalResult.ERROR("发送失败: ${e.message}")
+        }
+    }
+    
+    /**
+     * 异步版本：根据终端标题发送消息
+     */
+    suspend fun sendToTerminalByTitleAsync(project: Project, terminalTitle: String, message: String): TerminalResult {
+        return withContext(Dispatchers.Main) {
+            try {
+                logger.info("异步发送消息到终端'$terminalTitle': ${message.take(50)}...")
+                
+                if (!isTerminalPluginAvailable(project)) {
+                    logger.warn("终端插件不可用")
+                    return@withContext TerminalResult.NO_TERMINAL_PLUGIN
+                }
+                
+                val terminalTitles = getAllTerminalTitles(project)
+                if (terminalTitles.isEmpty()) {
+                    logger.warn("没有找到任何终端")
+                    return@withContext TerminalResult.NO_ACTIVE_TERMINAL
+                }
+                
+                // 查找匹配的终端
+                val matchingTerminal = terminalTitles.entries.find { (title, _) ->
+                    title.contains(terminalTitle, ignoreCase = true)
+                }
+                
+                if (matchingTerminal == null) {
+                    logger.warn("没有找到标题包含'$terminalTitle'的终端")
+                    return@withContext TerminalResult.ERROR("未找到标题包含'$terminalTitle'的终端。可用终端: ${terminalTitles.keys.joinToString(", ")}")
+                }
+                
+                val (foundTitle, terminalWidget) = matchingTerminal
+                logger.info("找到匹配终端: '$foundTitle'")
+                
+                // 异步执行命令 - 支持多种widget类型
+                executeCommandInAnyTerminalAsync(terminalWidget, message)
+                logger.info("异步成功发送消息到终端'$foundTitle'")
+                
+                TerminalResult.SUCCESS
+                
+            } catch (e: Exception) {
+                logger.error("异步按标题发送到终端失败", e)
+                TerminalResult.ERROR("发送失败: ${e.message}")
+            }
+        }
+    }
+    
+    /**
+     * 创建新的终端并执行命令
+     * 专门用于启动Codex等特定CLI工具
+     */
+    suspend fun createNewTerminalWithCommand(project: Project, command: String, tabName: String): ShellTerminalWidget? {
+        return withContext(Dispatchers.Main) {
+            try {
+                logger.info("创建新终端: $tabName, 命令: $command")
+                
+                // 1. 检查终端插件可用性
+                if (!isTerminalPluginAvailable(project)) {
+                    logger.warn("终端插件不可用")
+                    return@withContext null
+                }
+                
+                // 2. 获取终端管理器
+                val terminalManager = TerminalToolWindowManager.getInstance(project)
+                val toolWindow = terminalManager.toolWindow
+                
+                if (toolWindow != null && toolWindow.isAvailable) {
+                    // 3. 激活终端窗口
+                    if (!toolWindow.isActive) {
+                        toolWindow.activate(null)
+                    }
+                    
+                    // 4. 创建新终端标签
+                    val workingDirectory = project.basePath ?: System.getProperty("user.dir")
+                    val newWidget = createTerminalWidgetCompat(terminalManager, workingDirectory, tabName)
+                    
+                    if (newWidget != null) {
+                        logger.info("成功创建新终端: $newWidget")
+                        
+                        // 5. 转换为可操作的widget
+                        val shellWidget = tryConvertToShellTerminalWidget(newWidget, terminalManager)
+                        
+                        if (shellWidget != null) {
+                            // 6. 等待终端初始化
+                            delay(1500)
+                            
+                            // 7. 执行命令
+                            executeCommandInTerminalAsync(shellWidget, command)
+                            logger.info("已在新终端中执行命令: $command")
+                            
+                            return@withContext shellWidget
+                        } else {
+                            logger.error("无法转换widget为ShellTerminalWidget")
+                        }
+                    } else {
+                        logger.error("创建终端widget失败")
+                    }
+                } else {
+                    logger.error("终端工具窗口不可用")
+                }
+                
+                null
+                
+            } catch (e: Exception) {
+                logger.error("创建新终端失败", e)
+                null
             }
         }
     }

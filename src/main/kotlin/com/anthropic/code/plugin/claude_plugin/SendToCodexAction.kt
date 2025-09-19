@@ -6,11 +6,16 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.progress.ProgressIndicator
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.progress.Task
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.vfs.VirtualFile
+import kotlinx.coroutines.runBlocking
 
 class SendToCodexAction : AnAction("发送到codex") {
     private val logger = Logger.getInstance(SendToCodexAction::class.java)
+    private val codexService = CodexService.getInstance()
 
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
@@ -23,13 +28,16 @@ class SendToCodexAction : AnAction("发送到codex") {
                 return
             }
 
-            val message = MessageFormatter.formatForTerminal(context)
-            // 优先通过终端注入到 codex CLI
-            val result = TerminalHelper.sendToActiveTerminal(context.project, message)
-            if (result.isSuccess()) {
-                showInfo(context, "发送成功", successLabel(context))
+            // 获取Codex工具窗口实例，检查是否有选中的终端
+            val codexToolWindow = CodexToolWindow.getInstance(context.project)
+            val selectedTerminal = codexToolWindow.getSelectedTerminalTitle()
+            
+            if (selectedTerminal != null) {
+                // 如果有选中终端，直接发送到该终端
+                sendToSelectedTerminal(context, selectedTerminal)
             } else {
-                showError(context, "发送失败", result.getErrorMessage())
+                // 如果没有选中终端，使用原有的Codex服务方式
+                sendToCodexService(context)
             }
 
         } catch (ex: Exception) {
@@ -37,6 +45,140 @@ class SendToCodexAction : AnAction("发送到codex") {
             val project = e.project ?: return
             Messages.showErrorDialog(project, ex.message ?: "未知错误", "发送到codex失败")
         }
+    }
+    
+    /**
+     * 发送到选中的终端
+     */
+    private fun sendToSelectedTerminal(context: MessageContext, terminalTitle: String) {
+        logger.info("发送到选中终端: $terminalTitle")
+        
+        // 使用后台线程发送
+        com.intellij.openapi.application.ApplicationManager.getApplication().executeOnPooledThread {
+            try {
+                // 格式化消息为 @filename + 代码内容 格式
+                val message = formatMessageForTerminal(context)
+                logger.info("格式化的消息: ${message.take(100)}...")
+                
+                // 输出到Codex工具窗口日志
+                val codexToolWindow = CodexToolWindow.getInstance(context.project)
+                codexToolWindow.appendLog("=== 发送到终端: $terminalTitle ===")
+                codexToolWindow.appendLog("消息内容: $message")
+                
+                // 发送到终端
+                val result = TerminalHelper.sendToTerminalByTitle(context.project, terminalTitle, message)
+                
+                // 在EDT线程中更新UI
+                com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
+                    handleTerminalSendResult(context, terminalTitle, result)
+                }
+                
+            } catch (e: Exception) {
+                logger.error("发送到终端时发生异常", e)
+                
+                com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
+                    showError(context, "发送失败", "发送到终端'$terminalTitle'失败: ${e.message}")
+                }
+            }
+        }
+    }
+    
+    /**
+     * 使用原有的Codex服务发送
+     */
+    private fun sendToCodexService(context: MessageContext) {
+        // 检查Codex是否可用
+        if (!codexService.isCodexAvailable()) {
+            val errorMessage = buildString {
+                appendLine("Codex CLI不可用，请检查以下几点：")
+                appendLine()
+                appendLine("1. 安装方法：")
+                appendLine("   npm install -g @openai/codex")
+                appendLine()
+                appendLine("2. 验证安装：")
+                appendLine("   在终端运行: codex --version")
+                appendLine()
+                appendLine("3. 如果已安装但仍然出错：")
+                appendLine("   - 确保命令在PATH环境变量中")
+                appendLine("   - 尝试重启IDE")
+                appendLine("   - 使用Tools菜单中的'调试Codex检测'工具")
+                appendLine()
+                appendLine("当前系统: ${System.getProperty("os.name")}")
+            }
+            
+            showError(context, "Codex不可用", errorMessage)
+            return
+        }
+
+        // 静默执行，不显示进度条
+        com.intellij.openapi.application.ApplicationManager.getApplication().executeOnPooledThread {
+            try {
+                val message = codexService.formatCodeMessage(context)
+                logger.info("静默发送消息到Codex: ${message.take(100)}...")
+                
+                // 输出调试信息到 Codex 工具窗口
+                codexService.logToCodexWindow(context.project, "=== 发送到 Codex ===")
+                codexService.logToCodexWindow(context.project, "消息内容: $message")
+                
+                val response = runBlocking {
+                    codexService.sendToCodexQuiet(message, context.project)
+                }
+                
+                // 在EDT线程中更新UI
+                com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
+                    handleCodexResponse(context, response)
+                }
+                
+            } catch (e: Exception) {
+                logger.error("发送到Codex时发生异常", e)
+                codexService.logToCodexWindow(context.project, "错误: ${e.message}")
+                
+                com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
+                    showError(context, "发送失败", "Codex通信异常: ${e.message}")
+                }
+            }
+        }
+    }
+    
+    /**
+     * 处理终端发送结果
+     */
+    private fun handleTerminalSendResult(context: MessageContext, terminalTitle: String, result: TerminalResult) {
+        val codexToolWindow = CodexToolWindow.getInstance(context.project)
+        
+        when {
+            result.isSuccess() -> {
+                val fileInfo = context.getFileName() ?: "代码"
+                val selectionInfo = if (context.hasSelection()) " (选中代码)" else ""
+                showInfo(context, "发送成功", "已成功发送 $fileInfo$selectionInfo 到终端 '$terminalTitle'")
+                codexToolWindow.appendLog("发送成功到终端: $terminalTitle")
+            }
+            else -> {
+                showError(context, "发送失败", result.getErrorMessage())
+                codexToolWindow.appendLog("发送失败: ${result.getErrorMessage()}")
+            }
+        }
+    }
+    
+    /**
+     * 格式化消息为终端格式：@filename + 代码内容
+     */
+    private fun formatMessageForTerminal(context: MessageContext): String {
+        val fileName = context.getFileName() ?: "code"
+        
+        val content = if (context.hasSelection()) {
+            context.selectedText ?: ""
+        } else {
+            context.getFileContent() ?: ""
+        }
+        
+        // 清理代码内容：去除多余空行，但保留必要的缩进
+        val cleanedContent = content.lines()
+            .dropWhile { it.isBlank() }
+            .dropLastWhile { it.isBlank() }
+            .joinToString("\n")
+        
+        return "@$fileName\n$cleanedContent"
     }
 
     override fun update(e: AnActionEvent) {
@@ -50,7 +192,7 @@ class SendToCodexAction : AnAction("发送到codex") {
         e.presentation.isVisible = project != null
         e.presentation.isEnabled = (hasSelection || file != null)
         e.presentation.text = if (hasSelection) "发送到codex（选中内容）" else "发送到codex（文件）"
-        e.presentation.description = if (hasSelection) "发送选中的代码片段到codex" else "发送整个文件到codex"
+        e.presentation.description = if (hasSelection) "发送选中的代码片段到codex进行分析" else "发送整个文件到codex进行分析"
     }
 
     private fun extractContext(e: AnActionEvent): MessageContext {
@@ -64,10 +206,31 @@ class SendToCodexAction : AnAction("发送到codex") {
         return MessageContext(project = project, file = file, selectedText = selectedText, editor = editor)
     }
 
-    private fun successLabel(context: MessageContext): String {
-        val fileInfo = context.getFileName() ?: "内容"
+    private fun handleCodexResponse(context: MessageContext, response: CodexResponse) {
+        when (response) {
+            is CodexResponse.Success -> {
+                val content = response.getResponseContent()
+                if (content.isNotBlank()) {
+                    // 显示Codex的响应
+                    showCodexResult(context, content)
+                } else {
+                    showError(context, "响应为空", "Codex返回了空的响应")
+                }
+            }
+            is CodexResponse.Error -> {
+                showError(context, "Codex错误", response.getErrorMessage())
+            }
+        }
+    }
+
+    private fun showCodexResult(context: MessageContext, content: String) {
+        val fileInfo = context.getFileName() ?: "代码"
         val selectionInfo = if (context.hasSelection()) " (选中代码)" else ""
-        return "已发送到codex: $fileInfo$selectionInfo"
+        val title = "Codex分析结果: $fileInfo$selectionInfo"
+        
+        // 创建一个可滚动的对话框显示结果
+        val dialog = CodexResultDialog(context.project, title, content)
+        dialog.show()
     }
 
     private fun showInfo(context: MessageContext, title: String, message: String) {

@@ -59,6 +59,21 @@ data class MessageContext(
     }
     
     /**
+     * 获取文件内容
+     */
+    fun getFileContent(): String? {
+        return try {
+            file?.let { virtualFile ->
+                // 使用VirtualFile的方式读取内容
+                com.intellij.openapi.fileEditor.FileDocumentManager.getInstance()
+                    .getDocument(virtualFile)?.text
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+    
+    /**
      * 生成上下文描述信息（用于日志）
      */
     fun getDescription(): String {

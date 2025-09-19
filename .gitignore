@@ -45,4 +45,5 @@ bin/
 .res/
 .kotlin
 .kotlin/
+/.kotlin/
 /nul

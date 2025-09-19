@@ -12,7 +12,8 @@ import com.intellij.util.xmlb.XmlSerializerUtil
 class ClaudePluginSettings : PersistentStateComponent<ClaudePluginSettings> {
     // 基础设置
     var claudePath: String = "claude"
-    var defaultMode: String = "panel"     // "terminal" 或 "panel"
+    var codexPath: String = "codex"      // 新增：Codex CLI路径
+    var defaultMode: String = "terminal"     // 只支持终端模式
     var autoConnect: Boolean = false
     
     // 终端模式设置
@@ -67,14 +68,15 @@ class ClaudePluginSettings : PersistentStateComponent<ClaudePluginSettings> {
     fun getTerminalTimeoutMs(): Long = terminalTimeout * 1000L
     
     /**
-     * 是否使用终端模式
+     * 是否使用终端模式 (始终为true)
      */
-    fun isTerminalMode(): Boolean = defaultMode == "terminal"
+    fun isTerminalMode(): Boolean = true
     
     /**
-     * 是否使用面板模式
+     * 是否使用面板模式 (已废弃，始终为false)
      */
-    fun isPanelMode(): Boolean = defaultMode == "panel"
+    @Deprecated("面板模式已移除")
+    fun isPanelMode(): Boolean = false
     
     /**
      * 验证设置值的有效性
@@ -86,8 +88,8 @@ class ClaudePluginSettings : PersistentStateComponent<ClaudePluginSettings> {
             errors.add("Claude命令路径不能为空")
         }
         
-        if (defaultMode !in listOf("terminal", "panel")) {
-            errors.add("默认模式必须是'terminal'或'panel'")
+        if (defaultMode != "terminal") {
+            errors.add("只支持终端模式")
         }
         
         if (webSocketPort !in 1024..65535) {
@@ -122,7 +124,8 @@ class ClaudePluginSettings : PersistentStateComponent<ClaudePluginSettings> {
      */
     fun resetToDefaults() {
         claudePath = "claude"
-        defaultMode = "panel"
+        codexPath = "codex"
+        defaultMode = "terminal"
         autoConnect = false
         terminalTimeout = 30
         enableMultiLineCommand = true
@@ -145,6 +148,7 @@ class ClaudePluginSettings : PersistentStateComponent<ClaudePluginSettings> {
      */
     fun copyTo(target: ClaudePluginSettings) {
         target.claudePath = claudePath
+        target.codexPath = codexPath
         target.defaultMode = defaultMode
         target.autoConnect = autoConnect
         target.terminalTimeout = terminalTimeout

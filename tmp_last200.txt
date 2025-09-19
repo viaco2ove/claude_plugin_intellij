@@ -1,0 +1,249 @@
+                logger.info("所有可用字�? ${allFields.map { it.name }}")
+                
+                for (field in allFields) {
+                    if (field.name.contains("name", ignoreCase = true) || 
+                        field.name.contains("title", ignoreCase = true)) {
+                        try {
+                            field.isAccessible = true
+                            val value = field.get(widget)
+                            if (value is String && value.isNotBlank()) {
+                                logger.info("通过字段扫描'${field.name}'获取标题: $value")
+                                return value
+                            }
+                        } catch (e: Exception) {
+                            logger.debug("获取字段'${field.name}'失败: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                logger.debug("字段扫描失败: ${e.message}")
+            }
+            
+            // 方法4: 尝试通过toString解析
+            val widgetStr = widget.toString()
+            logger.info("Widget toString: $widgetStr")
+            
+            // 尝试从toString中提取标题信�?
+            val patterns = listOf(
+                """name[=:]?\s*([^,\]]+)""".toRegex(RegexOption.IGNORE_CASE),
+                """title[=:]?\s*([^,\]]+)""".toRegex(RegexOption.IGNORE_CASE),
+                """tab[=:]?\s*([^,\]]+)""".toRegex(RegexOption.IGNORE_CASE)
+            )
+            
+            for (pattern in patterns) {
+                val match = pattern.find(widgetStr)
+                if (match != null) {
+                    val extracted = match.groupValues[1].trim()
+                    if (extracted.isNotBlank()) {
+                        logger.info("从toString解析获取标题: $extracted")
+                        return extracted
+                    }
+                }
+            }
+            
+            logger.warn("所有方法都无法获取终端标题")
+            null
+            
+        } catch (e: Exception) {
+            logger.error("获取终端标题时发生严重错�?, e)
+            null
+        }
+    }
+    
+    /**
+     * 根据终端标题发送消�?
+     * @param project 项目实例
+     * @param terminalTitle 终端标题（部分匹配）
+     * @param message 要发送的消息
+     * @return 发送结�?
+     */
+    fun sendToTerminalByTitle(project: Project, terminalTitle: String, message: String): TerminalResult {
+        return try {
+            logger.info("尝试发送消息到终端'$terminalTitle': ${message.take(50)}...")
+            
+            if (!isTerminalPluginAvailable(project)) {
+                logger.warn("终端插件不可�?)
+                return TerminalResult.NO_TERMINAL_PLUGIN
+            }
+            
+            val terminalTitles = getAllTerminalTitles(project)
+            if (terminalTitles.isEmpty()) {
+                logger.warn("没有找到任何终端")
+                return TerminalResult.NO_ACTIVE_TERMINAL
+            }
+            
+            // 查找匹配的终端（支持部分匹配，忽略大小写�?
+            val matchingTerminal = terminalTitles.entries.find { (title, _) ->
+                title.contains(terminalTitle, ignoreCase = true)
+            }
+            
+            if (matchingTerminal == null) {
+                logger.warn("没有找到标题包含'$terminalTitle'的终�?)
+                logger.info("可用的终端标�? ${terminalTitles.keys}")
+                return TerminalResult.ERROR("未找到标题包�?$terminalTitle'的终端。可用终�? ${terminalTitles.keys.joinToString(", ")}")
+            }
+            
+            val (foundTitle, terminalWidget) = matchingTerminal
+            logger.info("找到匹配终端: '$foundTitle'")
+            
+            // 执行命令 - 支持多种widget类型
+            executeCommandInAnyTerminal(terminalWidget, message)
+            logger.info("成功发送消息到终端'$foundTitle'")
+            
+            TerminalResult.SUCCESS
+            
+        } catch (e: Exception) {
+            logger.error("按标题发送到终端失败", e)
+            TerminalResult.ERROR("发送失�? ${e.message}")
+        }
+    }
+    
+    /**
+     * 异步版本：根据终端标题发送消�?
+     */
+    suspend fun sendToTerminalByTitleAsync(project: Project, terminalTitle: String, message: String): TerminalResult {
+        return withContext(Dispatchers.Main) {
+            try {
+                logger.info("异步发送消息到终端'$terminalTitle': ${message.take(50)}...")
+                
+                if (!isTerminalPluginAvailable(project)) {
+                    logger.warn("终端插件不可�?)
+                    return@withContext TerminalResult.NO_TERMINAL_PLUGIN
+                }
+                
+                val terminalTitles = getAllTerminalTitles(project)
+                if (terminalTitles.isEmpty()) {
+                    logger.warn("没有找到任何终端")
+                    return@withContext TerminalResult.NO_ACTIVE_TERMINAL
+                }
+                
+                // 查找匹配的终�?
+                val matchingTerminal = terminalTitles.entries.find { (title, _) ->
+                    title.contains(terminalTitle, ignoreCase = true)
+                }
+                
+                if (matchingTerminal == null) {
+                    logger.warn("没有找到标题包含'$terminalTitle'的终�?)
+                    return@withContext TerminalResult.ERROR("未找到标题包�?$terminalTitle'的终端。可用终�? ${terminalTitles.keys.joinToString(", ")}")
+                }
+                
+                val (foundTitle, terminalWidget) = matchingTerminal
+                logger.info("找到匹配终端: '$foundTitle'")
+                
+                // 异步执行命令 - 支持多种widget类型
+                executeCommandInAnyTerminalAsync(terminalWidget, message)
+                logger.info("异步成功发送消息到终端'$foundTitle'")
+                
+                TerminalResult.SUCCESS
+                
+            } catch (e: Exception) {
+                logger.error("异步按标题发送到终端失败", e)
+                TerminalResult.ERROR("发送失�? ${e.message}")
+            }
+        }
+    }
+    
+    /**
+     * 创建新的终端并执行命�?
+     * 专门用于启动Codex等特定CLI工具
+     */
+    suspend fun createNewTerminalWithCommand(project: Project, command: String, tabName: String): ShellTerminalWidget? {
+        return withContext(Dispatchers.Main) {
+            try {
+                logger.info("创建新终�? $tabName, 命令: $command")
+                
+                // 1. 检查终端插件可用�?
+                if (!isTerminalPluginAvailable(project)) {
+                    logger.warn("终端插件不可�?)
+                    return@withContext null
+                }
+                
+                // 2. 获取终端管理�?
+                val terminalManager = TerminalToolWindowManager.getInstance(project)
+                val toolWindow = terminalManager.toolWindow
+                
+                if (toolWindow != null && toolWindow.isAvailable) {
+                    // 3. 激活终端窗�?
+                    if (!toolWindow.isActive) {
+                        toolWindow.activate(null)
+                    }
+                    
+                    // 4. 创建新终端标�?
+                    val workingDirectory = project.basePath ?: System.getProperty("user.dir")
+                    val newWidget = createTerminalWidgetCompat(terminalManager, workingDirectory, tabName)
+                    
+                    if (newWidget != null) {
+                        logger.info("成功创建新终�? $newWidget")
+                        
+                        // 5. 转换为可操作的widget
+                        val shellWidget = tryConvertToShellTerminalWidget(newWidget, terminalManager)
+                        
+                        if (shellWidget != null) {
+                            // 6. 等待终端初始�?
+                            delay(1500)
+                            
+                            // 7. 执行命令
+                            executeCommandInTerminalAsync(shellWidget, command)
+                            logger.info("已在新终端中执行命令: $command")
+                            
+                            return@withContext shellWidget
+                        } else {
+                            logger.error("无法转换widget为ShellTerminalWidget")
+                        }
+                    } else {
+                        logger.error("创建终端widget失败")
+                    }
+                } else {
+                    logger.error("终端工具窗口不可�?)
+                }
+                
+                null
+                
+            } catch (e: Exception) {
+                logger.error("创建新终端失�?, e)
+                null
+            }
+        }
+    }
+}
+
+/**
+ * 终端发送结�?
+ */
+sealed class TerminalResult {
+    object SUCCESS : TerminalResult()
+    object NO_TERMINAL_PLUGIN : TerminalResult()
+    object NO_ACTIVE_TERMINAL : TerminalResult()
+    data class ERROR(val message: String) : TerminalResult()
+
+    fun isSuccess(): Boolean = this is SUCCESS
+
+    fun getErrorMessage(): String = when (this) {
+        is SUCCESS -> ""
+        is NO_TERMINAL_PLUGIN -> "终端插件不可用，请确保终端插件已启用"
+        is NO_ACTIVE_TERMINAL -> "没有活跃的终端会话，请先打开终端"
+        is ERROR -> message
+    }
+}
+
+/**
+ * 终端可用性状态（简化版本）
+ */
+enum class TerminalAvailability {
+    READY,              // 终端可用
+    NO_PLUGIN,          // 终端插件不存�?
+    NOT_AVAILABLE,      // 终端插件不可�?
+    ERROR;              // 检查过程出�?
+
+    /**
+     * 获取用户友好的帮助信�?
+     */
+    fun getHelpMessage(): String {
+        return when (this) {
+            READY -> "终端已准备就�?
+            NO_PLUGIN -> "终端插件未安装或已禁用。\n解决方案：\n1. 在设置中启用Terminal插件\n2. 重启IntelliJ IDEA"
+            NOT_AVAILABLE -> "终端功能当前不可用。\n解决方案：\n1. 检查项目是否正确打开\n2. 尝试重新打开Terminal窗口"
+            ERROR -> "检查终端状态时发生错误。\n请查看IDE日志了解详细信息�?
+        }
+    }
+}

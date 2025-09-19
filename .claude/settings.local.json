@@ -50,7 +50,12 @@
       "Read(C:\\Users\\viaco\\.claude\\ide/**)",
       "Read(C:\\Users\\viaco\\.claude\\ide/**)",
       "Read(C:\\Users\\viaco\\.claude\\ide/**)",
-      "Bash(.gradlew.bat clean:*)"
+      "Bash(.gradlew.bat clean:*)",
+      "Bash(D:Usersviacoideapluginclaude_plugingradlew.bat build)",
+      "Bash(copy:*)",
+      "Bash(codex:*)",
+      "WebFetch(domain:help.openai.com)",
+      "WebFetch(domain:developers.openai.com)"
     ],
     "deny": [],
     "ask": []
