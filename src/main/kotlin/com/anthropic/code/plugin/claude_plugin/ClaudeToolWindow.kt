@@ -22,6 +22,12 @@ class ClaudeToolWindowFactory : ToolWindowFactory {
         toolWindow.contentManager.addContent(contentClaude)
 
         val codex = CodexToolWindow(project)
+        // Bind the created instance to the per-project registry so actions read the same instance
+        try {
+            CodexToolWindow.setInstance(project, codex)
+        } catch (_: Throwable) {
+            // best-effort; don't block toolwindow creation
+        }
         val contentCodex = ContentFactory.getInstance().createContent(codex.getContent(), "Codex", false)
         toolWindow.contentManager.addContent(contentCodex)
     }

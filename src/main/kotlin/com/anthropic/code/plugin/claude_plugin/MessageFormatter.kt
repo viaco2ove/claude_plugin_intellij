@@ -4,6 +4,8 @@ import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ReadAction
 import com.google.gson.JsonObject
 import java.io.File
 import java.time.Instant
@@ -111,19 +113,21 @@ object MessageFormatter {
         }
         
         return try {
-            val selectionModel = editor.selectionModel
-            val document = editor.document
-            
-            val startOffset = selectionModel.selectionStart
-            val endOffset = selectionModel.selectionEnd
-            
-            val startLine = document.getLineNumber(startOffset) + 1 // 转为1-based
-            val endLine = document.getLineNumber(endOffset) + 1
-            
-            if (startLine == endLine) {
-                startLine.toString()
-            } else {
-                "$startLine-$endLine"
+            ReadAction.compute<String, Exception> {
+                val selectionModel = editor.selectionModel
+                val document = editor.document
+                
+                val startOffset = selectionModel.selectionStart
+                val endOffset = selectionModel.selectionEnd
+                
+                val startLine = document.getLineNumber(startOffset) + 1 // 转为1-based
+                val endLine = document.getLineNumber(endOffset) + 1
+                
+                if (startLine == endLine) {
+                    startLine.toString()
+                } else {
+                    "$startLine-$endLine"
+                }
             }
         } catch (e: Exception) {
             logger.warn("获取行号范围失败", e)

@@ -11,6 +11,9 @@ import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.Task
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.application.ModalityState
+import com.intellij.util.concurrency.AppExecutorUtil
 import kotlinx.coroutines.runBlocking
 
 class SendToCodexAction : AnAction("发送到codex") {
@@ -30,14 +33,20 @@ class SendToCodexAction : AnAction("发送到codex") {
 
             // 获取Codex工具窗口实例，检查是否有选中的终端
             val codexToolWindow = CodexToolWindow.getInstance(context.project)
-            val selectedTerminal = codexToolWindow.getSelectedTerminalTitle()
+            val selectedTerminal = try { codexToolWindow.getSelectedTerminalTitleSafe() } catch (_: Throwable) { codexToolWindow.getSelectedTerminalTitle() }
             
             if (selectedTerminal != null) {
                 // 如果有选中终端，直接发送到该终端
                 sendToSelectedTerminal(context, selectedTerminal)
             } else {
-                // 如果没有选中终端，使用原有的Codex服务方式
-                sendToCodexService(context)
+                // 如果没有选中终端，提示用户先选择终端
+                showError(context, "请先选择终端", 
+                    "请在Codex工具窗口中选择一个目标终端，然后重试。\n\n" +
+                    "操作步骤：\n" +
+                    "1. 打开Codex工具窗口\n" +
+                    "2. 点击'刷新终端列表'按钮\n" +
+                    "3. 从下拉框中选择要发送代码的终端\n" +
+                    "4. 重新右键选择'发送到codex'")
             }
 
         } catch (ex: Exception) {
@@ -53,34 +62,42 @@ class SendToCodexAction : AnAction("发送到codex") {
     private fun sendToSelectedTerminal(context: MessageContext, terminalTitle: String) {
         logger.info("发送到选中终端: $terminalTitle")
         
-        // 使用后台线程发送
-        com.intellij.openapi.application.ApplicationManager.getApplication().executeOnPooledThread {
-            try {
-                // 格式化消息为 @filename + 代码内容 格式
-                val message = formatMessageForTerminal(context)
-                logger.info("格式化的消息: ${message.take(100)}...")
-                
-                // 输出到Codex工具窗口日志
-                val codexToolWindow = CodexToolWindow.getInstance(context.project)
-                codexToolWindow.appendLog("=== 发送到终端: $terminalTitle ===")
-                codexToolWindow.appendLog("消息内容: $message")
-                
-                // 发送到终端
-                val result = TerminalHelper.sendToTerminalByTitle(context.project, terminalTitle, message)
-                
-                // 在EDT线程中更新UI
-                com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
-                    handleTerminalSendResult(context, terminalTitle, result)
-                }
-                
-            } catch (e: Exception) {
-                logger.error("发送到终端时发生异常", e)
-                
-                com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
-                    showError(context, "发送失败", "发送到终端'$terminalTitle'失败: ${e.message}")
+        // 首先在ReadAction中准备消息内容
+        com.intellij.openapi.application.ReadAction.nonBlocking<String> {
+            MessageFormatter.formatForTerminal(context)
+        }.finishOnUiThread(com.intellij.openapi.application.ModalityState.defaultModalityState()) { message ->
+            logger.info("格式化的消息: ${message.take(100)}...")
+            
+            // 在后台线程发送到终端
+            com.intellij.openapi.application.ApplicationManager.getApplication().executeOnPooledThread {
+                try {
+                    // 输出到Codex工具窗口日志
+                    val codexToolWindow = CodexToolWindow.getInstance(context.project)
+                    codexToolWindow.appendLog("=== 发送到终端: $terminalTitle ===")
+                    // 避免日志过长，只打印前200字符
+                    codexToolWindow.appendLog("消息预览: ${message.take(200)}...")
+                    
+                    // 发送到终端
+                    val result = try {
+                        TerminalHelper.sendToTerminalByTitleSafe(context.project, terminalTitle, message)
+                    } catch (_: Throwable) {
+                        TerminalHelper.sendToTerminalByTitle(context.project, terminalTitle, message)
+                    }
+                    
+                    // 在EDT线程中更新UI
+                    com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
+                        handleTerminalSendResult(context, terminalTitle, result)
+                    }
+                    
+                } catch (e: Exception) {
+                    logger.error("发送到终端时发生异常", e)
+                    
+                    com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
+                        showError(context, "发送失败", "发送到终端'$terminalTitle'失败: ${e.message}")
+                    }
                 }
             }
-        }
+        }.submit(com.intellij.util.concurrency.AppExecutorUtil.getAppExecutorService())
     }
     
     /**
@@ -160,26 +177,7 @@ class SendToCodexAction : AnAction("发送到codex") {
         }
     }
     
-    /**
-     * 格式化消息为终端格式：@filename + 代码内容
-     */
-    private fun formatMessageForTerminal(context: MessageContext): String {
-        val fileName = context.getFileName() ?: "code"
-        
-        val content = if (context.hasSelection()) {
-            context.selectedText ?: ""
-        } else {
-            context.getFileContent() ?: ""
-        }
-        
-        // 清理代码内容：去除多余空行，但保留必要的缩进
-        val cleanedContent = content.lines()
-            .dropWhile { it.isBlank() }
-            .dropLastWhile { it.isBlank() }
-            .joinToString("\n")
-        
-        return "@$fileName\n$cleanedContent"
-    }
+    
 
     override fun update(e: AnActionEvent) {
         val project = e.project
@@ -241,4 +239,3 @@ class SendToCodexAction : AnAction("发送到codex") {
         Messages.showErrorDialog(context.project, message, title)
     }
 }
-

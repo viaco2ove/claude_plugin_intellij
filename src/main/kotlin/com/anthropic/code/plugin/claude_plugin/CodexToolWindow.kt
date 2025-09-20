@@ -4,6 +4,7 @@ import com.intellij.openapi.project.Project
 import javax.swing.*
 import java.awt.BorderLayout
 import java.awt.FlowLayout
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -26,11 +27,17 @@ class CodexToolWindow(private val project: Project) {
     
     companion object {
         @Volatile
-        private var instance: CodexToolWindow? = null
-        
+        private var instances: MutableMap<Project, CodexToolWindow> = ConcurrentHashMap()
+
+        fun setInstance(project: Project, instance: CodexToolWindow) {
+            instances[project] = instance
+        }
+
         fun getInstance(project: Project): CodexToolWindow {
-            return instance ?: synchronized(this) {
-                instance ?: CodexToolWindow(project).also { instance = it }
+            return instances[project] ?: synchronized(this) {
+                instances[project] ?: CodexToolWindow(project).also { created ->
+                    instances[project] = created
+                }
             }
         }
     }
@@ -176,7 +183,15 @@ class CodexToolWindow(private val project: Project) {
      */
     fun getSelectedTerminalTitle(): String? {
         val selected = terminalComboBox.selectedItem as? String
-        return if (selected != null && !selected.startsWith("(")) selected else null
+        // 只排除明确的提示文本，允许真实的终端标题（包括带编号的）
+        return if (selected != null && 
+                   !selected.startsWith("(无") && 
+                   !selected.startsWith("(刷新失败") &&
+                   selected.trim().isNotEmpty()) {
+            selected
+        } else {
+            null
+        }
     }
     
     /**
@@ -362,5 +377,14 @@ class CodexToolWindow(private val project: Project) {
     private fun clearLog() {
         logArea.text = "=== Codex 通信日志 ===\n"
     }
-}
 
+    /**
+     * 更健壮的终端选择获取：仅排除明确的占位项
+     */
+    fun getSelectedTerminalTitleSafe(): String? {
+        val text = (terminalComboBox.selectedItem as? String)?.trim() ?: return null
+        if (text.isEmpty()) return null
+        val placeholders = setOf("(无可用终端)", "(刷新失败)")
+        return if (placeholders.contains(text)) null else text
+    }
+}
