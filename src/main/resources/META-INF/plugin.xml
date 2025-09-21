@@ -32,6 +32,12 @@
                     anchor="right"
                     factoryClass="com.anthropic.code.plugin.claude_plugin.ClaudeToolWindowFactory"/>
                     
+        <!-- Claude Code差异对比扩展 -->
+        <diff.DiffExtension implementation="com.anthropic.code.plugin.claude_plugin.DiffViewerExtension"/>
+        
+        <!-- 通知组 -->
+        <notificationGroup id="ClaudeCodeDiff" displayType="BALLOON"/>
+                    
         <!-- 注册应用级服务 -->
         <applicationService serviceImplementation="com.anthropic.code.plugin.claude_plugin.ClaudeCodeService"/>
         <applicationService serviceImplementation="com.anthropic.code.plugin.claude_plugin.ClaudePluginSettings"/>

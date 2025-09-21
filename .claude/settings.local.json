@@ -59,7 +59,12 @@
       "Bash(D:/Users/viaco/idea/plugin/claude_plugin/gradlew.bat build)",
       "Bash(D:/Users/viaco/idea/plugin/claude_plugin/gradlew.bat runIde --stacktrace)",
       "Bash(D:/Users/viaco/idea/plugin/claude_plugin/gradlew.bat clean)",
-      "Bash(D:Usersviacoideapluginclaude_plugingradlew.bat clean)"
+      "Bash(D:Usersviacoideapluginclaude_plugingradlew.bat clean)",
+      "Bash(where javap)",
+      "Bash(D:/Users/viaco/idea/plugin/claude_plugin/gradlew.bat runIde)",
+      "Bash(taskkill:*)",
+      "Bash(D:/Users/viaco/idea/plugin/claude_plugin/gradlew.bat runIde --args=\"--debug-logging\")",
+      "Bash(curl:*)"
     ],
     "deny": [],
     "ask": []

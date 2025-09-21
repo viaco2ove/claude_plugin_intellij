@@ -59,9 +59,6 @@ class ClaudeToolWindow(private val project: Project) {
         // 启动Claude Code WebSocket服务器
         startClaudeCodeServer()
         
-        // 初始化MCP工具管理器
-        initializeMCPToolManager()
-        
         // 定期刷新状态
         Timer(10000) { // 每10秒刷新一次
             if (statusLabel.text.contains("已验证") || server.getServerInfo().contains("运行")) {
@@ -499,11 +496,13 @@ class ClaudeToolWindow(private val project: Project) {
             appendToChatArea("Claude Code CLI现在可以通过 /ide 命令连接到此IDE\n")
             
             // 检查是否有已连接的客户端
-            val detailedStatus = server.getDetailedStatus()
-            if (detailedStatus.contains("已认证连接: 0")) {
-                appendToChatArea("提示: 当前没有Claude Code CLI连接\n")
+            if (server.hasValidConnection()) {
+                val authCount = server.authenticatedConnectionCount()
+                val initCount = server.getInitializedConnectionCount()
+                val totalConnections = authCount + initCount
+                appendToChatArea("✓ Claude Code CLI已连接 (总连接数: $totalConnections, 已认证: $authCount, 已初始化: $initCount)\n")
             } else {
-                appendToChatArea("✓ Claude Code CLI已连接\n")
+                appendToChatArea("提示: 当前没有Claude Code CLI连接\n")
             }
         } else {
             appendToChatArea("✗ WebSocket服务器未启动\n")
@@ -520,11 +519,14 @@ class ClaudeToolWindow(private val project: Project) {
         val serviceStatus = service.getConnectionStatus()
         
         if (serverInfo.contains("运行在端口")) {
-            val detailedStatus = server.getDetailedStatus()
-            if (detailedStatus.contains("已认证连接: 0")) {
-                statusLabel.text = "状态: 服务器已启动 (无连接)"
+            // 使用准确的连接状态检查方法
+            if (server.hasValidConnection()) {
+                val authCount = server.authenticatedConnectionCount()
+                val initCount = server.getInitializedConnectionCount()
+                val totalValidConnections = authCount + initCount
+                statusLabel.text = "状态: 服务器已启动 (已连接: $totalValidConnections)"
             } else {
-                statusLabel.text = "状态: 服务器已启动 (已连接)"
+                statusLabel.text = "状态: 服务器已启动 (无连接)"
             }
         } else {
             statusLabel.text = "状态: 服务器未启动"
@@ -692,19 +694,5 @@ class ClaudeToolWindow(private val project: Project) {
                 }
             }
         }.start()
-    }
-    
-    /**
-     * 初始化MCP工具管理器
-     */
-    private fun initializeMCPToolManager() {
-        try {
-            val mcpToolManager = MCPToolManager(project)
-            server.setMCPToolManager(mcpToolManager)
-            appendToChatArea("✅ MCP工具管理器已初始化\n")
-            appendToChatArea("支持的工具: 文件操作、编辑器操作、诊断信息等\n")
-        } catch (e: Exception) {
-            appendToChatArea("⚠️ MCP工具管理器初始化失败: ${e.message}\n")
-        }
     }
 }
