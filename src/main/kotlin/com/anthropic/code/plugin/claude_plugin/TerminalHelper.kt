@@ -1,12 +1,14 @@
 package com.anthropic.code.plugin.claude_plugin
 
-import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindowManager
-import org.jetbrains.plugins.terminal.TerminalToolWindowManager
+import com.intellij.terminal.ui.TerminalWidget
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.jetbrains.plugins.terminal.ShellTerminalWidget
-import com.intellij.openapi.diagnostic.Logger
-import kotlinx.coroutines.*
+import org.jetbrains.plugins.terminal.TerminalToolWindowManager
 
 object TerminalHelper {
     private val logger = Logger.getInstance(TerminalHelper::class.java)
@@ -210,14 +212,15 @@ object TerminalHelper {
                 return TerminalResult.ERROR("未找到目标终端 '$terminalTitle'")
             }
             
-            // 激活找到的终端
-            contentManager.setSelectedContent(foundContent)
-            logger.info("已激活终端: '${foundContent.displayName}'")
-            
             // 步骤2: 查看是什么终端引擎类型什么具体的类
             analyzeTerminalDetails(terminalManager, foundContent)
             
-            TerminalResult.ERROR("功能开发中 - 终端分析完成")
+            // 步骤3: 找到匹配内容的索引，然后发送消息到对应的widget
+            val contentIndex = findContentIndex(contentManager, foundContent)
+            logger.info("找到目标终端内容索引: $contentIndex")
+            
+            // 在EDT线程中激活终端，然后在后台线程发送消息
+            return activateTerminalAndSend(terminalManager, contentManager, foundContent, contentIndex, terminalTitle, message)
         } catch (e: com.intellij.openapi.progress.ProcessCanceledException) {
             throw e
         } catch (e: Exception) {
@@ -283,6 +286,523 @@ object TerminalHelper {
 
     private fun safeHasFocus(widget: ShellTerminalWidget): Boolean {
         return try { widget.hasFocus() } catch (_: Throwable) { false }
+    }
+    
+    /**
+     * 发送消息到指定的终端
+     */
+    private fun sendMessageToSpecificTerminal(terminalManager: TerminalToolWindowManager, targetContent: com.intellij.ui.content.Content, message: String): TerminalResult {
+        return try {
+            logger.info("开始发送消息到指定终端: '${targetContent.displayName}'")
+            
+            val allWidgets = terminalManager.terminalWidgets
+            logger.info("终端管理器中共有 ${allWidgets.size} 个终端widget")
+            
+            // 找到与目标内容对应的widget
+            val targetWidget = findWidgetForContent(allWidgets, targetContent)
+            if (targetWidget != null) {
+                logger.info("找到目标widget: ${targetWidget.javaClass.name}")
+                return sendMessageToWidget(targetWidget, message, 0)
+            } else {
+                logger.warn("未找到与目标终端对应的widget，尝试发送到活跃的终端")
+                // 如果找不到对应的widget，尝试发送到当前活跃的终端
+                return sendMessageToActiveTerminal(terminalManager, message)
+            }
+            
+        } catch (e: Exception) {
+            logger.error("发送消息到指定终端时发生错误", e)
+            TerminalResult.ERROR("发送失败: ${e.message}")
+        }
+    }
+    
+    /**
+     * 找到与内容对应的widget
+     */
+    private fun findWidgetForContent(allWidgets: Set<*>, targetContent: com.intellij.ui.content.Content): Any? {
+        // 尝试通过组件匹配
+        val targetComponent = targetContent.component
+        logger.info("目标内容组件: ${targetComponent?.javaClass?.name}")
+        
+        for ((index, widget) in allWidgets.toList().withIndex()) {
+            try {
+                val componentMethod = widget?.javaClass?.getMethod("getComponent")
+                val widgetComponent = componentMethod?.invoke(widget)
+                logger.info("Widget[$index]组件: ${widgetComponent?.javaClass?.name}")
+                
+                // 如果组件相同，这就是我们要的widget
+                if (widgetComponent == targetComponent || 
+                    (widgetComponent != null && targetComponent != null && 
+                     widgetComponent.toString().contains(targetComponent.toString().substringAfter("@").take(8)))) {
+                    logger.info("找到匹配的widget[$index]通过组件匹配")
+                    return widget
+                }
+            } catch (e: Exception) {
+                logger.warn("检查widget[$index]组件时出错: ${e.message}")
+            }
+        }
+        
+        // 如果通过组件匹配失败，尝试通过终端标题匹配
+        val targetDisplayName = targetContent.displayName
+        for ((index, widget) in allWidgets.toList().withIndex()) {
+            try {
+                val titleMethod = widget?.javaClass?.getMethod("getTerminalTitle")
+                val widgetTitle = titleMethod?.invoke(widget) as? String
+                logger.info("Widget[$index]标题: '$widgetTitle'")
+                
+                if (widgetTitle != null && targetDisplayName != null && 
+                    widgetTitle.contains(targetDisplayName, ignoreCase = true)) {
+                    logger.info("找到匹配的widget[$index]通过标题匹配")
+                    return widget
+                }
+            } catch (e: Exception) {
+                logger.warn("检查widget[$index]标题时出错: ${e.message}")
+            }
+        }
+        
+        return null
+    }
+    
+    /**
+     * 发送消息到活跃的终端
+     */
+    private fun sendMessageToActiveTerminal(terminalManager: TerminalToolWindowManager, message: String): TerminalResult {
+        val allWidgets = terminalManager.terminalWidgets
+        logger.info("尝试向活跃终端发送消息，共有 ${allWidgets.size} 个widget")
+        
+        // 尝试找到有焦点的widget
+        for ((index, widget) in allWidgets.toList().withIndex()) {
+            try {
+                val hasFocusMethod = widget?.javaClass?.getMethod("hasFocus")
+                val hasFocus = hasFocusMethod?.invoke(widget) as? Boolean ?: false
+                if (hasFocus) {
+                    logger.info("找到有焦点的widget[$index]")
+                    return sendMessageToWidget(widget, message, index)
+                }
+            } catch (e: Exception) {
+                logger.warn("检查widget[$index]焦点时出错: ${e.message}")
+            }
+        }
+        
+        // 如果没有找到有焦点的，使用第一个widget
+        if (allWidgets.isNotEmpty()) {
+            logger.info("未找到有焦点的widget，使用第一个widget")
+            return sendMessageToWidget(allWidgets.first(), message, 0)
+        }
+        
+        return TerminalResult.ERROR("没有可用的终端widget")
+    }
+    
+    /**
+     * 发送消息到TerminalWidgetBridge - 针对IntelliJ 2025.1优化
+     */
+    private fun sendMessageToTerminalWidgetBridge(widget: Any, message: String, index: Int): TerminalResult {
+        logger.info("尝试向TerminalWidgetBridge[$index]发送消息")
+        
+        // 方法1: 使用sendCommandToExecute方法
+        try {
+            val sendCommandMethod = widget.javaClass.getMethod("sendCommandToExecute", String::class.java)
+            sendCommandMethod.isAccessible = true
+            sendCommandMethod.invoke(widget, message)
+            logger.info("✅ 成功通过sendCommandToExecute发送消息到终端[$index]")
+            return TerminalResult.SUCCESS
+        } catch (e: Exception) {
+            logger.warn("使用sendCommandToExecute失败: ${e.message}")
+        }
+        
+        // 方法2: 使用writePlainMessage方法
+        try {
+            val writeMessageMethod = widget.javaClass.getMethod("writePlainMessage", String::class.java)
+            writeMessageMethod.isAccessible = true
+            writeMessageMethod.invoke(widget, message + "\n")
+            logger.info("✅ 成功通过writePlainMessage发送消息到终端[$index]")
+            return TerminalResult.SUCCESS
+        } catch (e: Exception) {
+            logger.warn("使用writePlainMessage失败: ${e.message}")
+        }
+        
+        // 方法3: 通过TTY连接器发送
+        try {
+            val ttyConnectorMethod = widget.javaClass.getMethod("getTtyConnector")
+            ttyConnectorMethod.isAccessible = true
+            val ttyConnector = ttyConnectorMethod.invoke(widget)
+            if (ttyConnector != null) {
+                logger.info("获取到TTY连接器: ${ttyConnector.javaClass.name}")
+                
+                // 尝试write方法
+                try {
+                    val writeMethod = ttyConnector.javaClass.getMethod("write", String::class.java)
+                    writeMethod.isAccessible = true
+                    writeMethod.invoke(ttyConnector, message + "\n")
+                    logger.info("✅ 成功通过TTY连接器write发送消息到终端[$index]")
+                    return TerminalResult.SUCCESS
+                } catch (e: Exception) {
+                    logger.warn("TTY write方法失败: ${e.message}")
+                }
+                
+                // 尝试writeBytes方法
+                try {
+                    val writeBytesMethod = ttyConnector.javaClass.getMethod("write", ByteArray::class.java)
+                    writeBytesMethod.isAccessible = true
+                    writeBytesMethod.invoke(ttyConnector, (message + "\n").toByteArray())
+                    logger.info("✅ 成功通过TTY连接器writeBytes发送消息到终端[$index]")
+                    return TerminalResult.SUCCESS
+                } catch (e: Exception) {
+                    logger.warn("TTY writeBytes方法失败: ${e.message}")
+                }
+            }
+        } catch (e: Exception) {
+            logger.warn("获取TTY连接器失败: ${e.message}")
+        }
+        
+        // 方法4: 通过Session发送
+        try {
+            val sessionMethod = widget.javaClass.getMethod("getSession")
+            sessionMethod.isAccessible = true
+            val session = sessionMethod.invoke(widget)
+            if (session != null) {
+                logger.info("获取到Session: ${session.javaClass.name}")
+                
+                // 尝试通过session的stdin
+                try {
+                    val getStdinMethod = session.javaClass.getMethod("getStdin")
+                    getStdinMethod.isAccessible = true
+                    val stdin = getStdinMethod.invoke(session)
+                    if (stdin != null) {
+                        val writeMethod = stdin.javaClass.getMethod("write", ByteArray::class.java)
+                        writeMethod.isAccessible = true
+                        writeMethod.invoke(stdin, (message + "\n").toByteArray())
+                        logger.info("✅ 成功通过Session stdin发送消息到终端[$index]")
+                        return TerminalResult.SUCCESS
+                    }
+                } catch (e: Exception) {
+                    logger.warn("Session stdin方法失败: ${e.message}")
+                }
+            }
+        } catch (e: Exception) {
+            logger.warn("获取Session失败: ${e.message}")
+        }
+        
+        return TerminalResult.ERROR("所有TerminalWidgetBridge发送方法都失败了")
+    }
+    
+    /**
+     * 发送消息到指定的widget - 兼容旧版本
+     */
+    private fun sendMessageToWidget(widget: Any?, message: String, index: Int): TerminalResult {
+        if (widget == null) {
+            return TerminalResult.ERROR("Widget为空")
+        }
+        
+        logger.info("尝试向Widget[$index]发送消息: ${widget.javaClass.name}")
+        
+        // 如果是TerminalWidgetBridge，使用专门的方法
+        if (widget.javaClass.name.contains("TerminalWidgetBridge")) {
+            return sendMessageToTerminalWidgetBridge(widget, message, index)
+        }
+        
+        // 如果是ShellTerminalWidget，尝试executeCommand
+        if (widget is ShellTerminalWidget) {
+            try {
+                widget.executeCommand(message)
+                logger.info("成功通过executeCommand发送消息到终端[$index]")
+                return TerminalResult.SUCCESS
+            } catch (e: Exception) {
+                logger.warn("使用executeCommand发送消息失败: ${e.message}")
+            }
+        }
+        
+        // 尝试通过TTY连接器发送数据
+        try {
+            val ttyConnectorMethod = widget.javaClass.getMethod("getTtyConnector")
+            val ttyConnector = ttyConnectorMethod.invoke(widget)
+            if (ttyConnector != null) {
+                val writeMethod = ttyConnector.javaClass.getMethod("write", String::class.java)
+                writeMethod.invoke(ttyConnector, message + "\n")
+                logger.info("成功通过TTY连接器发送消息到终端[$index]")
+                return TerminalResult.SUCCESS
+            }
+        } catch (e: Exception) {
+            logger.warn("使用TTY连接器发送消息失败: ${e.message}")
+        }
+        
+        // 尝试更底层的方法：通过Session发送
+        try {
+            val sessionMethod = widget.javaClass.getMethod("getSession")
+            val session = sessionMethod.invoke(widget)
+            if (session != null) {
+                // 尝试通过stdin发送
+                try {
+                    val getStdinMethod = session.javaClass.getMethod("getStdin")
+                    val stdin = getStdinMethod.invoke(session)
+                    if (stdin != null) {
+                        val writeMethod = stdin.javaClass.getMethod("write", ByteArray::class.java)
+                        writeMethod.invoke(stdin, (message + "\n").toByteArray())
+                        logger.info("成功通过Session stdin发送消息到终端[$index]")
+                        return TerminalResult.SUCCESS
+                    }
+                } catch (e: Exception) {
+                    logger.warn("使用Session stdin发送消息失败: ${e.message}")
+                }
+            }
+        } catch (e: Exception) {
+            logger.warn("使用Session发送消息失败: ${e.message}")
+        }
+        
+        return TerminalResult.ERROR("所有发送方法都失败了")
+    }
+    
+    /**
+     * 找到内容在内容管理器中的索引
+     */
+    private fun findContentIndex(contentManager: com.intellij.ui.content.ContentManager, targetContent: com.intellij.ui.content.Content): Int {
+        for (i in 0 until contentManager.contentCount) {
+            val content = contentManager.getContent(i)
+            if (content == targetContent) {
+                logger.info("找到内容匹配，索引为: $i")
+                return i
+            }
+        }
+        logger.warn("未找到内容匹配，返回-1")
+        return -1
+    }
+    
+    /**
+     * EDT安全的终端激活和消息发送
+     */
+    private fun activateTerminalAndSend(
+        terminalManager: TerminalToolWindowManager, 
+        contentManager: com.intellij.ui.content.ContentManager,
+        targetContent: com.intellij.ui.content.Content,
+        contentIndex: Int, 
+        terminalTitle: String, 
+        message: String
+    ): TerminalResult {
+        return try {
+            logger.info("🔄 EDT安全的终端激活和发送流程开始")
+            
+            // 在EDT线程中执行UI操作
+            com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait {
+                try {
+                    // 激活找到的终端
+                    contentManager.setSelectedContent(targetContent)
+                    logger.info("已激活终端: '${targetContent.displayName}'")
+                    
+                    // 强制刷新终端状态
+                    val toolWindow = terminalManager.toolWindow
+                    toolWindow?.activate(null)
+                    logger.info("🔄 强制激活工具窗口")
+                    
+                    // 再次确认选中状态
+                    contentManager.setSelectedContent(targetContent)
+                    logger.info("🔄 再次确认选中状态")
+                    
+                } catch (e: Exception) {
+                    logger.error("EDT线程激活终端时出错", e)
+                }
+            }
+            
+            // 等待UI更新完成
+            Thread.sleep(500)
+            
+            // 验证激活是否成功
+            val currentSelectedContent = contentManager.selectedContent
+            if (currentSelectedContent?.displayName != targetContent.displayName) {
+                logger.error("激活终端失败！目标: '${targetContent.displayName}', 当前激活: '${currentSelectedContent?.displayName}'")
+                return TerminalResult.ERROR("激活终端失败，期望激活'${targetContent.displayName}'，实际激活了'${currentSelectedContent?.displayName}'")
+            }
+            
+            logger.info("✅ 验证成功：当前激活的终端确实是 '${currentSelectedContent.displayName}'")
+            
+            // 现在在后台线程发送消息
+            return sendMessageDirectly(terminalManager, contentIndex, terminalTitle, message)
+            
+        } catch (e: com.intellij.openapi.progress.ProcessCanceledException) {
+            throw e
+        } catch (e: Exception) {
+            logger.error("EDT安全的终端激活和发送过程中发生错误", e)
+            TerminalResult.ERROR("发送失败: ${e.message}")
+        }
+    }
+
+    /**
+     * 直接发送消息到指定终端 - 纯标题匹配版本（避免toList乱序问题）
+     */
+    private fun sendMessageDirectly(terminalManager: TerminalToolWindowManager, contentIndex: Int, terminalTitle: String, message: String): TerminalResult {
+        return try {
+            logger.info("🚀 开始纯标题匹配发送，目标终端标题: '$terminalTitle'（忽略contentIndex: $contentIndex，因为toList会乱序）")
+            
+            val allWidgets = terminalManager.terminalWidgets.toList()
+            logger.info("查找对应的widget，共有 ${allWidgets.size} 个widget")
+            logger.warn("⚠️ 注意：toList可能导致Widget顺序与Content顺序不匹配")
+            
+            // 第一步：收集所有Widget的标题信息，同时寻找匹配的Widget
+            var targetWidget: Any? = null
+            var targetIndex = -1
+            val widgetTitles = mutableMapOf<Int, String?>()
+            
+            allWidgets.forEachIndexed { index, widget ->
+                try {
+                    val widgetjavaClass = widget.javaClass
+                    val widgetjavaClassName = widget.javaClass.name
+                    
+                    var widgetTitle: String? = null
+                    if(widgetjavaClassName == "com.intellij.terminal.JBTerminalWidget\$TerminalWidgetBridge"){
+                        val widgetBridge = widget as TerminalWidget
+                        widgetTitle = widgetBridge.terminalTitle.defaultTitle
+                        logger.info("Widget[$index] TerminalWidgetBridge 标题: '$widgetTitle'")
+                    } else {
+                        logger.info("Widget[$index] 其他类型: '$widgetjavaClassName'")
+                        val titleMethod = widget.javaClass.getMethod("getTerminalTitle")
+                        titleMethod.isAccessible = true
+                        widgetTitle = titleMethod.invoke(widget) as? String
+                        logger.info("Widget[$index] 反射获取标题: '$widgetTitle'")
+                    }
+                    
+                    widgetTitles[index] = widgetTitle
+                    
+                    // 立即检查是否匹配目标标题
+                    if (widgetTitle == terminalTitle && targetWidget == null) {
+                        targetWidget = widget
+                        targetIndex = index
+                        logger.info("🎯 找到精确匹配的Widget[$index]: '$widgetTitle'")
+                    }
+                    
+                } catch (e: Exception) {
+                    widgetTitles[index] = null
+                    logger.info("Widget[$index] 无法获取标题: ${e.message}")
+                }
+            }
+            
+            // 第二步：如果没有精确匹配，尝试模糊匹配或使用后备方案
+            if (targetWidget == null) {
+                logger.warn("❌ 未找到精确匹配的终端标题")
+                
+                // 显示所有可用的标题供调试
+                val availableTitles = widgetTitles.values.filterNotNull()
+                logger.info("📋 可用的终端标题: $availableTitles")
+                
+                // 后备方案：如果只有一个Widget，使用它
+                if (allWidgets.size == 1) {
+                    targetWidget = allWidgets[0]
+                    targetIndex = 0
+                    logger.warn("🔄 后备方案：只有一个Widget，使用它")
+                }
+                // 后备方案：使用最后一个Widget
+                else if (allWidgets.isNotEmpty()) {
+                    targetWidget = allWidgets.last()
+                    targetIndex = allWidgets.size - 1
+                    logger.warn("🔄 后备方案：使用最后一个Widget[$targetIndex]")
+                }
+            }
+            
+            // 第三步：发送消息
+            if (targetWidget != null) {
+                val finalTitle = widgetTitles[targetIndex]
+                logger.info("📌 最终选择Widget[$targetIndex]，标题: '$finalTitle'，开始发送消息")
+                
+                // 如果标题不匹配，发出警告
+                if (finalTitle != terminalTitle) {
+                    logger.warn("⚠️ 最终警告：将发送到不匹配的终端！期望: '$terminalTitle'，实际: '$finalTitle'")
+                }
+                
+                return sendMessageToWidget(targetWidget, message, targetIndex)
+            } else {
+                logger.error("❌ 未找到任何可用的Widget")
+                return TerminalResult.ERROR("未找到可用的终端Widget")
+            }
+            
+        } catch (e: Exception) {
+            logger.error("发送消息时发生错误", e)
+            TerminalResult.ERROR("发送失败: ${e.message}")
+        }
+    }
+
+    /**
+     * 发送消息到终端（保持原有方法用于兼容）
+     */
+    private fun sendMessageToTerminal(terminalManager: TerminalToolWindowManager, message: String): TerminalResult {
+        return try {
+            logger.info("开始发送消息到终端")
+            
+            val allWidgets = terminalManager.terminalWidgets
+            logger.info("尝试向 ${allWidgets.size} 个终端widget发送消息")
+            
+            // 优先尝试活跃的终端
+            for ((index, widget) in allWidgets.toList().withIndex()) {
+                logger.info("尝试终端Widget[$index]: ${widget.javaClass.name}")
+                
+                // 如果是ShellTerminalWidget，尝试executeCommand
+                if (widget is ShellTerminalWidget) {
+                    try {
+                        widget.executeCommand(message)
+                        logger.info("成功通过executeCommand发送消息到终端[$index]")
+                        return TerminalResult.SUCCESS
+                    } catch (e: Exception) {
+                        logger.warn("使用executeCommand发送消息失败: ${e.message}")
+                    }
+                }
+                
+                // 尝试通过TTY连接器发送数据
+                try {
+                    val ttyConnectorMethod = widget.javaClass.getMethod("getTtyConnector")
+                    val ttyConnector = ttyConnectorMethod.invoke(widget)
+                    if (ttyConnector != null) {
+                        val writeMethod = ttyConnector.javaClass.getMethod("write", String::class.java)
+                        writeMethod.invoke(ttyConnector, message + "\n")
+                        logger.info("成功通过TTY连接器发送消息到终端[$index]")
+                        return TerminalResult.SUCCESS
+                    }
+                } catch (e: Exception) {
+                    logger.warn("使用TTY连接器发送消息失败: ${e.message}")
+                }
+                
+                // 尝试更底层的方法：通过Session发送
+                try {
+                    val sessionMethod = widget.javaClass.getMethod("getSession")
+                    val session = sessionMethod.invoke(widget)
+                    if (session != null) {
+                        // 尝试找到会话的输出流
+                        val sessionClass = session.javaClass
+                        logger.info("会话类型: ${sessionClass.name}")
+                        val methods = sessionClass.methods.map { it.name }.distinct().sorted()
+                        logger.info("会话可用方法: $methods")
+                        
+                        // 尝试通过stdin发送
+                        try {
+                            val getStdinMethod = sessionClass.getMethod("getStdin")
+                            val stdin = getStdinMethod.invoke(session)
+                            if (stdin != null) {
+                                val writeMethod = stdin.javaClass.getMethod("write", ByteArray::class.java)
+                                writeMethod.invoke(stdin, (message + "\n").toByteArray())
+                                logger.info("成功通过Session stdin发送消息到终端[$index]")
+                                return TerminalResult.SUCCESS
+                            }
+                        } catch (e: Exception) {
+                            logger.warn("使用Session stdin发送消息失败: ${e.message}")
+                        }
+                    }
+                } catch (e: Exception) {
+                    logger.warn("使用Session发送消息失败: ${e.message}")
+                }
+                
+                // 最后尝试直接向终端组件写入
+                try {
+                    val componentMethod = widget.javaClass.getMethod("getComponent")
+                    val component = componentMethod.invoke(widget)
+                    logger.info("组件类型: ${component?.javaClass?.name}")
+                    // 这里可以进一步探索组件的可用方法
+                } catch (e: Exception) {
+                    logger.warn("获取组件失败: ${e.message}")
+                }
+            }
+            
+            logger.error("所有发送方法都失败了")
+            TerminalResult.ERROR("无法找到可用的终端发送方法")
+            
+        } catch (e: Exception) {
+            logger.error("发送消息到终端时发生错误", e)
+            TerminalResult.ERROR("发送失败: ${e.message}")
+        }
     }
 }
 

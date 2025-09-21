@@ -527,6 +527,11 @@ claude-code
 # 应该显示："已发送到Claude Code CLI: filename.ext (选中代码)"
 ```
 
+#### 最终终端的claude输入框会在光标处插入
+在codex_sent_cli.md 文件操作时
+claude终端的输入框会光标处插入
+`@..\..\..\..\..\mnt\d\Users\viaco\idea\plugin\claude_plugin\md\codex_sent_cli.md#L13-154
+@..\..\..\..\..\mnt\d\Users\viaco\idea\plugin\claude_plugin\md\codex_sent_cli.md`
 ### 关键改动文件
 - **SendToClaudeAction.kt**: 连接状态检查逻辑修复
 - **ClaudeCodeServer.kt**: MCP协议完善，新增方法支持

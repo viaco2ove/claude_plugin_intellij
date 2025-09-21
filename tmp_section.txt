@@ -1,0 +1,23 @@
+:                    terminalComboBox.removeAllItems()
+:                    terminalComboBox.addItem("(刷新失败)")
+:                    selectedTerminalLabel.text = "目标终端: 错误"
+:                    appendLog("刷新终端列表失败: ${e.message}")
+:                }
+:            }
+:        }.start()
+:    }
+:    
+:    /**
+:     * 获取当前选中的终端标�?     */
+:    fun getSelectedTerminalTitle(): String? {
+:        val selected = terminalComboBox.selectedItem as? String
+:        // 只排除明确的提示文本，允许真实的终端标题（包括带编号的）
+:        return if (selected != null && 
+:                   !selected.startsWith("(�?) && 
+:                   !selected.startsWith("(刷新失败") &&
+:                   selected.trim().isNotEmpty()) {
+:            selected
+:        } else {
+:            null
+:        }
+:    }

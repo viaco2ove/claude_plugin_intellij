@@ -10,7 +10,9 @@ CodexService 的问题：
 
 codex 交互模式 stdin/stdou ， 压根就不算什么交互模式。实际上就是往命令台输入内容
 标记好那个终端是活动的 codex 终端，往终端输入内容就是了
-@filename  代码片段就 @filename + 去空格的代码片段内容
+不选选内容，就@filename  
+代码片段就 @filename +L几到L几 + 去空格的代码片段内容
+例如：md\codex_sent_cli.md#L11-13  。。。
 
 真正的解决方案
 1.终端法，直接在codex 标签页填入终端标题（下拉框选中已打开的终端），发送时直接发送到这个终端就可以了
@@ -56,11 +58,61 @@ idea 插件，sendToTerminalByTitleSafe 试图 给打开的终端的codex 终端
 2025-09-20 17:03:15,210 [ 518058]   INFO - #com.anthropic.code.plugin.claude_plugin.TerminalHelper - Widget类的所有方法: [addNotification, addTerminationCallback, connectToSession, connectToTty, dispose, equals, getClass, getComponent, getPreferredFocusableComponent, getSession, getShellCommand, getTermSize, getTerminalSizeInitializedFuture, getTerminalTitle, getTtyConnector, getTtyConnectorAccessor, hasFocus, hashCode, notify, notifyAll, requestFocus, sendCommandToExecute, setCursorVisible, setShellCommand, toString, wait, writePlainMessage]
 2025-09-20 17:03:15,210 [ 518058]   INFO - #com.anthropic.code.plugin.claude_plugin.TerminalHelper - executeCommand方法数量: 0
 
-结构就是无论任何方式打开的都是 TerminalWidgetBridge
+结果就是无论任何方式打开的都是 TerminalWidgetBridge
 4.发送到终端和发送到运行了codex 命令的终端是否等同的概念
+测试结果：
+普通终端的测试结果：
+``` 
+。。。
+java.lang.Throwable: 所有发送方法都失败了`
+从错误日志可以看出，由于模块的访问限制，无法通过反射调用TerminalWidgetBridge的方法
+``` 
+
+``` 
+1. 移除了反射调用 - 避免了访问权限问题
+2. 优先使用 ShellTerminalWidget.executeCommand - 如果widget是ShellTerminalWidget实例，直接调用executeCommand方法
+3. 尝试TTY连接器 - 通过获取TTY连接器来写入数据
+4. 尝试Session stdin - 通过会话的标准输入流发送数据
+5. 添加详细日志 - 分析每种方法的可用性和失败原因
+```
+成功发送到终端
+
+codex 终端发送：
+成功发送到codex2终端
+不能成功发送到Codex Terminal (2)终端
+我重新打开codex2，Codex Terminal，Codex Terminal (2)
+我重新打开codex2 是普通终端输入codex 后的终端
+Codex Terminal，Codex Terminal (2) 是点击“codex 终端”打开的终端
+我下拉框选中的是Codex Terminal. 然后结果是错误的发送到了codex2
+
+问题点是idea 本身没有精准发送到终端的能力。它是发送到终端的同时终端要激活（获得焦点）才能真正发送。
+无法通过TTY名称匹配正确的Widget，所有Widget返回相同的'Local'名。
+sendMessageToWidget 前必须打印终端标题用于验证是否发送到对于的终端！！！
+结论：发送到终端的实现非常困难源于idea 的发送逻辑混乱
+val allWidgets = terminalManager.terminalWidgets.toList()
+这个获取的Widget 列表得到的结果非常怪异
+不要使用反射去获取标题,改成as TerminalWidget（查看JBTerminalWidget TerminalWidgetBridge 是个私有类继承了TerminalWidget接口 ）
+`
+val widgetjavaClass = widget.javaClass
+val widgetjavaClassName = widget.javaClass.name
+if(widgetjavaClassName == "com.intellij.terminal.JBTerminalWidget\$TerminalWidgetBridge"){
+var widgetBridge = widget as TerminalWidget
+var widgetBridgeTitle = widgetBridge.terminalTitle.defaultTitle
+logger.info("Widget[$index] 标题: '$widgetBridgeTitle'")
+}`
+
+结论就是toList 会导致乱序，传入的contentIndex 变得没意义
+Local，Codex Terminal，Codex Terminal (2) -》Codex Terminal (2), Local, Codex Terminal
+关键改进：
+- 忽略可能错误的contentIndex，完全依靠标题精确匹配
+- 在日志中明确警告toList乱序问题
+- 显示所有可用终端标题帮助调试
+- 使用您发现的TerminalWidget.terminalTitle.defaultTitle方法
+
 5.日志输出，codex 标签页的Codex 通信日志 显示一些关键信息给插件使用者
 
 实现步骤：
 1.根据标题找到终端
 2.查看是什么终端引擎类型什么具体的类
+3.sendToTerminalByTitleSafe 把message 发送到终端
 
