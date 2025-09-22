@@ -241,9 +241,64 @@ object TerminalHelper {
         workingDirectory: String,
         tabName: String
     ): ShellTerminalWidget? {
+        logger.info("开始创建终端Widget，工作目录: $workingDirectory, 标签: $tabName")
+        
+        // 方法1: 尝试使用现代的API - createSession
         try {
-            // 方法1: 使用标准的createLocalShellWidget
-            logger.info("尝试使用createLocalShellWidget方法")
+            logger.info("方法1: 尝试使用createSession方法")
+            val toolWindow = terminalManager.toolWindow
+            if (toolWindow != null) {
+                // 激活终端工具窗口
+                toolWindow.activate(null)
+                
+                // 尝试使用新的API创建终端会话
+                val sessionManager = terminalManager
+                
+                // 使用反射调用可能的新方法
+                try {
+                    val createSessionMethod = sessionManager.javaClass.getMethod("createNewSession")
+                    val session = createSessionMethod.invoke(sessionManager)
+                    if (session != null) {
+                        logger.info("✅ createNewSession成功")
+                        // 尝试从session获取widget
+                        val widgets = terminalManager.terminalWidgets.filterIsInstance<ShellTerminalWidget>()
+                        if (widgets.isNotEmpty()) {
+                            return widgets.last() // 返回最新创建的
+                        }
+                    }
+                } catch (e: Exception) {
+                    logger.warn("createNewSession失败: ${e.message}")
+                }
+                
+                // 尝试通过工具窗口的content manager创建新标签
+                try {
+                    val contentManager = toolWindow.contentManager
+                    val existingCount = contentManager.contentCount
+                    
+                    // 尝试激活终端并创建新标签
+                    toolWindow.show(null)
+                    Thread.sleep(200) // 等待UI初始化
+                    
+                    // 检查是否有新的终端创建
+                    val newCount = contentManager.contentCount
+                    if (newCount > existingCount) {
+                        logger.info("✅ 检测到新终端标签创建")
+                        val widgets = terminalManager.terminalWidgets.filterIsInstance<ShellTerminalWidget>()
+                        if (widgets.isNotEmpty()) {
+                            return widgets.last()
+                        }
+                    }
+                } catch (e: Exception) {
+                    logger.warn("通过content manager创建失败: ${e.message}")
+                }
+            }
+        } catch (e: Exception) {
+            logger.warn("方法1失败: ${e.message}")
+        }
+        
+        // 方法2: 尝试使用标准的createLocalShellWidget (可能已废弃但仍可用)
+        try {
+            logger.info("方法2: 尝试使用createLocalShellWidget方法")
             @Suppress("DEPRECATION")
             val widget = terminalManager.createLocalShellWidget(workingDirectory, tabName)
             if (widget != null) {
@@ -254,9 +309,9 @@ object TerminalHelper {
             logger.warn("createLocalShellWidget失败: ${e.message}")
         }
         
+        // 方法3: 尝试使用无标签名的版本
         try {
-            // 方法2: 使用无标签名的版本
-            logger.info("尝试使用无标签名的createLocalShellWidget")
+            logger.info("方法3: 尝试使用无标签名的createLocalShellWidget")
             @Suppress("DEPRECATION")
             val widget = terminalManager.createLocalShellWidget(workingDirectory, null)
             if (widget != null) {
@@ -267,9 +322,9 @@ object TerminalHelper {
             logger.warn("无标签名的createLocalShellWidget失败: ${e.message}")
         }
         
+        // 方法4: 尝试直接从现有终端复用
         try {
-            // 方法3: 尝试直接从现有终端复用
-            logger.info("尝试从现有终端复用")
+            logger.info("方法4: 尝试从现有终端复用")
             val existingWidgets = terminalManager.terminalWidgets.filterIsInstance<ShellTerminalWidget>()
             if (existingWidgets.isNotEmpty()) {
                 val widget = existingWidgets.first()
@@ -278,6 +333,27 @@ object TerminalHelper {
             }
         } catch (e: Exception) {
             logger.warn("复用现有终端失败: ${e.message}")
+        }
+        
+        // 方法5: 最后的降级方案 - 简单激活终端窗口并等待自动创建
+        try {
+            logger.info("方法5: 降级方案 - 激活终端窗口等待自动创建")
+            val toolWindow = terminalManager.toolWindow
+            if (toolWindow != null && toolWindow.isAvailable) {
+                toolWindow.show(null)
+                toolWindow.activate(null)
+                
+                // 等待终端自动创建
+                Thread.sleep(1000)
+                
+                val widgets = terminalManager.terminalWidgets.filterIsInstance<ShellTerminalWidget>()
+                if (widgets.isNotEmpty()) {
+                    logger.info("✅ 降级方案成功，找到 ${widgets.size} 个终端")
+                    return widgets.first()
+                }
+            }
+        } catch (e: Exception) {
+            logger.warn("降级方案失败: ${e.message}")
         }
         
         logger.error("所有终端创建方法都失败了")
