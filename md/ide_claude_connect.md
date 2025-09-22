@@ -116,7 +116,8 @@ src/main/kotlin/com/anthropic/code/plugin/claude_plugin/mcp/
 ### 5.1 .lock文件位置
 - **目录**: `~/.claude/ide/`（Windows: `C:\Users\{用户}\.claude\ide\`）
 - **命名**: `{端口号}.lock` 或 `{端口号}_{索引}.lock`
-
+lock文件是示例：55335.lock 的内容如下
+[samp_lock_55335.lock](samp_lock_55335.lock)
 ### 5.2 配置文件格式
 ```json
 {

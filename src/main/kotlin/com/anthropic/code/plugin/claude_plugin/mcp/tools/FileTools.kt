@@ -1,0 +1,271 @@
+package com.anthropic.code.plugin.claude_plugin.mcp.tools
+
+import com.anthropic.code.plugin.claude_plugin.mcp.models.*
+import com.anthropic.code.plugin.claude_plugin.utils.ErrorHandler
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.editor.ScrollType
+import io.modelcontextprotocol.kotlin.sdk.server.Server
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlin.coroutines.resume
+
+object FileTools {
+    private val logger = logger<FileTools>()
+
+    fun addTools(project: Project, mcpServer: Server) {
+        logger.info("注册File相关的MCP工具")
+        
+        // 1. openFile - 打开指定文件
+        registerOpenFile(project, mcpServer)
+        
+        // 2. close_tab - 关闭标签页
+        registerCloseTab(project, mcpServer)
+        
+        // 3. open_files - 批量打开文件
+        registerOpenFiles(project, mcpServer)
+        
+        // 4. get_all_opened_file_paths - 获取所有已打开文件路径
+        registerGetOpenedFiles(project, mcpServer)
+    }
+
+    private fun registerOpenFile(project: Project, mcpServer: Server) {
+        mcpServer.addTool(
+            name = "openFile",
+            description = "Opens the specified file in the IDE",
+            schema = mapOf(
+                "type" to "object",
+                "properties" to mapOf(
+                    "filePath" to mapOf("type" to "string"),
+                    "preview" to mapOf("type" to "boolean"),
+                    "startText" to mapOf("type" to "string"),
+                    "endText" to mapOf("type" to "string"),
+                    "selectToEndOfLine" to mapOf("type" to "boolean"),
+                    "makeFrontmost" to mapOf("type" to "boolean")
+                ),
+                "required" to listOf("filePath")
+            )
+        ) { args ->
+            handleOpenFile(project, args as OpenFileArgs)
+        }
+    }
+
+    private fun registerCloseTab(project: Project, mcpServer: Server) {
+        mcpServer.addTool(
+            name = "close_tab",
+            description = "Closes a tab in the IDE, given either the tab_name used in openDiff or the absolute file path.",
+            schema = mapOf(
+                "type" to "object",
+                "properties" to mapOf(
+                    "filePath" to mapOf("type" to "string")
+                ),
+                "required" to listOf("filePath")
+            )
+        ) { args ->
+            handleCloseTab(project, args as CloseTabToolArgs)
+        }
+    }
+
+    private fun registerOpenFiles(project: Project, mcpServer: Server) {
+        mcpServer.addTool(
+            name = "open_files",
+            description = "Opens the specified files in the IDE using their absolute file paths.",
+            schema = mapOf(
+                "type" to "object",
+                "properties" to mapOf(
+                    "filePaths" to mapOf(
+                        "type" to "array",
+                        "items" to mapOf("type" to "string")
+                    )
+                ),
+                "required" to listOf("filePaths")
+            )
+        ) { args ->
+            handleOpenFiles(project, args as OpenFilesInEditorArgs)
+        }
+    }
+
+    private fun registerGetOpenedFiles(project: Project, mcpServer: Server) {
+        mcpServer.addTool(
+            name = "get_all_opened_file_paths",
+            description = "Gets all currently opened file paths in the IDE.",
+            schema = mapOf("type" to "object")
+        ) { _ ->
+            handleGetOpenedFiles(project)
+        }
+    }
+
+    private fun registerGetOpenedFiles(project: Project, mcpServer: Any) {
+        logger.info("注册工具: get_all_opened_file_paths - Gets a list of the absolute file paths that are currently open (usually as tabs) in the IDE.")
+    }
+
+    suspend fun handleOpenFile(project: Project, args: OpenFileArgs): JsonObject {
+        return suspendCancellableCoroutine { continuation ->
+            ApplicationManager.getApplication().invokeLater {
+                val result = ErrorHandler.safeExecute(
+                    logger, 
+                    "openFile",
+                    mapOf("filePath" to args.filePath, "preview" to args.preview)
+                ) {
+                    val virtualFile = LocalFileSystem.getInstance().findFileByPath(args.filePath)
+                        ?: throw java.io.FileNotFoundException("File not found: ${args.filePath}")
+
+                    val fileEditorManager = FileEditorManager.getInstance(project)
+                    val editors = fileEditorManager.openFile(virtualFile, !args.preview)
+
+                    // 处理文本定位（简化版本）
+                    if (args.startText != null || args.endText != null) {
+                        val selectedTextEditors = fileEditorManager.getSelectedTextEditor()
+                        
+                        selectedTextEditors?.let { textEditor ->
+                            val document = textEditor.document
+                            val text = document.text
+                            
+                            var startOffset = 0
+                            var endOffset = text.length
+
+                            args.startText?.let { startText ->
+                                val index = text.indexOf(startText)
+                                if (index != -1) {
+                                    startOffset = index
+                                }
+                            }
+
+                            args.endText?.let { endText ->
+                                val index = text.indexOf(endText, startOffset)
+                                if (index != -1) {
+                                    endOffset = if (args.selectToEndOfLine) {
+                                        val lineEnd = text.indexOf('\n', index)
+                                        if (lineEnd != -1) lineEnd else text.length
+                                    } else {
+                                        index + endText.length
+                                    }
+                                }
+                            }
+
+                            if (startOffset < endOffset) {
+                                textEditor.selectionModel.setSelection(startOffset, endOffset)
+                                textEditor.caretModel.moveToOffset(startOffset)
+                                textEditor.scrollingModel.scrollToCaret(ScrollType.CENTER)
+                            }
+                        }
+                    }
+
+                    if (args.makeFrontmost) {
+                        // 将窗口置于前台
+                        ApplicationManager.getApplication().invokeLater {
+                            val frame = project.let { 
+                                com.intellij.openapi.wm.WindowManager.getInstance().getFrame(it)
+                            }
+                            frame?.toFront()
+                        }
+                    }
+
+                    "File opened successfully: ${args.filePath}"
+                }
+
+                continuation.resume(
+                    result.fold(
+                        onSuccess = { ErrorHandler.createSuccessResponse(it) },
+                        onFailure = { ErrorHandler.handleMCPToolError(logger, "openFile", it) }
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun handleCloseTab(project: Project, args: CloseTabToolArgs): JsonObject {
+        return suspendCancellableCoroutine { continuation ->
+            ApplicationManager.getApplication().invokeLater {
+                try {
+                    val virtualFile = LocalFileSystem.getInstance().findFileByPath(args.filePath)
+                    if (virtualFile != null) {
+                        val fileEditorManager = FileEditorManager.getInstance(project)
+                        fileEditorManager.closeFile(virtualFile)
+                        continuation.resume(createSuccessResponse("Tab closed successfully: ${args.filePath}"))
+                    } else {
+                        continuation.resume(createErrorResponse("File not found: ${args.filePath}"))
+                    }
+                } catch (e: Exception) {
+                    logger.error("Error closing tab: ${args.filePath}", e)
+                    continuation.resume(createErrorResponse("Error closing tab: ${e.message}"))
+                }
+            }
+        }
+    }
+
+    suspend fun handleOpenFiles(project: Project, args: OpenFilesInEditorArgs): JsonObject {
+        return suspendCancellableCoroutine { continuation ->
+            ApplicationManager.getApplication().invokeLater {
+                try {
+                    val successfullyOpened = mutableListOf<String>()
+                    val fileEditorManager = FileEditorManager.getInstance(project)
+
+                    args.filePaths.forEach { filePath ->
+                        val virtualFile = LocalFileSystem.getInstance().findFileByPath(filePath)
+                        if (virtualFile != null) {
+                            fileEditorManager.openFile(virtualFile, true)
+                            successfullyOpened.add(filePath)
+                        }
+                    }
+
+                    val result = buildJsonArray {
+                        successfullyOpened.forEach { add(JsonPrimitive(it)) }
+                    }
+
+                    continuation.resume(JsonObject(mapOf(
+                        "jsonrpc" to JsonPrimitive("2.0"),
+                        "result" to result
+                    )))
+                } catch (e: Exception) {
+                    logger.error("Error opening files", e)
+                    continuation.resume(createErrorResponse("Error opening files: ${e.message}"))
+                }
+            }
+        }
+    }
+
+    suspend fun handleGetOpenedFiles(project: Project): JsonObject {
+        return suspendCancellableCoroutine { continuation ->
+            ApplicationManager.getApplication().invokeLater {
+                try {
+                    val fileEditorManager = FileEditorManager.getInstance(project)
+                    val openFiles = fileEditorManager.openFiles
+                    val filePaths = openFiles.mapNotNull { it.path }
+                    val result = filePaths.joinToString("\n")
+
+                    continuation.resume(JsonObject(mapOf(
+                        "jsonrpc" to JsonPrimitive("2.0"),
+                        "result" to JsonPrimitive(result)
+                    )))
+                } catch (e: Exception) {
+                    logger.error("Error getting opened files", e)
+                    continuation.resume(createErrorResponse("Error getting opened files: ${e.message}"))
+                }
+            }
+        }
+    }
+
+    private fun createSuccessResponse(message: String): JsonObject {
+        return JsonObject(mapOf(
+            "jsonrpc" to JsonPrimitive("2.0"),
+            "result" to JsonPrimitive(message)
+        ))
+    }
+
+    private fun createErrorResponse(message: String): JsonObject {
+        return JsonObject(mapOf(
+            "jsonrpc" to JsonPrimitive("2.0"),
+            "error" to JsonObject(mapOf(
+                "code" to JsonPrimitive(-1),
+                "message" to JsonPrimitive(message)
+            ))
+        ))
+    }
+
+}

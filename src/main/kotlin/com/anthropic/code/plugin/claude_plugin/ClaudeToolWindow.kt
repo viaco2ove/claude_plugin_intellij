@@ -1,15 +1,23 @@
 package com.anthropic.code.plugin.claude_plugin
 
+import com.anthropic.code.plugin.claude_plugin.codex.CodexToolWindow
+import com.anthropic.code.plugin.claude_plugin.service.ClaudeCodeService
+import com.anthropic.code.plugin.claude_plugin.service.MCPService
+import com.anthropic.code.plugin.claude_plugin.settings.ClaudePluginSettings
+import com.anthropic.code.plugin.claude_plugin.settings.ClaudePluginSettingsDialog
+import com.anthropic.code.plugin.claude_plugin.startup.ClaudeCodeServer
+import com.anthropic.code.plugin.claude_plugin.TerminalHelper
+import com.anthropic.code.plugin.claude_plugin.TerminalAvailability
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
+import com.intellij.openapi.diagnostic.Logger
 import com.intellij.ui.content.ContentFactory
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.wm.ToolWindowManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.SupervisorJob
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import javax.swing.*
@@ -34,9 +42,12 @@ class ClaudeToolWindowFactory : ToolWindowFactory {
 }
 
 class ClaudeToolWindow(private val project: Project) {
+    private val logger = Logger.getInstance(ClaudeToolWindow::class.java)
     private val service = ClaudeCodeService.getInstance()
     private val server = ClaudeCodeServer.getInstance()
-    private val coroutineScope = CoroutineScope(Dispatchers.Main)
+    private val mcpService = project.getService(MCPService::class.java)
+    // 使用更兼容的协程作用域创建方式，避免平台冲突
+    private val coroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     
     private val connectButton = JButton("验证Claude Code")
     private val disconnectButton = JButton("重置")
@@ -306,37 +317,41 @@ class ClaudeToolWindow(private val project: Project) {
             
             appendToChatArea("✅ 终端可用，正在创建Claude专用终端...\n")
             
-            // 使用协程创建新的Claude终端
-            coroutineScope.launch {
+            // 使用EDT线程创建新的Claude终端，避免协程问题
+            ApplicationManager.getApplication().invokeLater {
                 try {
                     appendToChatArea("📋 步骤1: 创建Claude专用终端\n")
+                    
+                    println("DEBUG: 准备调用createNewTerminalWithCommand，命令: $claudePath")
+                    
+                    // 在EDT线程中直接调用终端创建方法
                     val terminalWidget = TerminalHelper.createNewTerminalWithCommand(project, claudePath, "Claude Terminal")
                     
-                    SwingUtilities.invokeLater {
-                        if (terminalWidget != null) {
-                            appendToChatArea("🎉 成功创建Claude专用终端！\n")
-                            appendToChatArea("📺 终端标签页: 'Claude Terminal'\n")
-                            appendToChatArea("💡 启动后使用 /ide 命令连接到IDE\n\n")
-                        } else {
-                            appendToChatArea("❌ 创建Claude终端失败\n")
-                            appendToChatArea("💾 已将命令复制到剪贴板: $claudePath\n")
-                            appendToChatArea("📝 请手动打开新终端标签并粘贴执行\n\n")
-                            
-                            // 备用方案：复制到剪贴板
-                            try {
-                                val clipboard = java.awt.Toolkit.getDefaultToolkit().systemClipboard
-                                val stringSelection = java.awt.datatransfer.StringSelection(claudePath)
-                                clipboard.setContents(stringSelection, null)
-                            } catch (e: Exception) {
-                                appendToChatArea("⚠️ 复制到剪贴板失败: ${e.message}\n")
-                            }
+                    println("DEBUG: createNewTerminalWithCommand返回结果: $terminalWidget")
+                    
+                    if (terminalWidget != null) {
+                        appendToChatArea("🎉 成功创建Claude专用终端！\n")
+                        appendToChatArea("📺 终端标签页: 'Claude Terminal'\n")
+                        appendToChatArea("💡 启动后使用 /ide 命令连接到IDE\n\n")
+                    } else {
+                        appendToChatArea("❌ 创建Claude终端失败（返回null）\n")
+                        appendToChatArea("💾 已将命令复制到剪贴板: $claudePath\n")
+                        appendToChatArea("📝 请手动打开新终端标签并粘贴执行\n\n")
+                        
+                        // 备用方案：复制到剪贴板
+                        try {
+                            val clipboard = java.awt.Toolkit.getDefaultToolkit().systemClipboard
+                            val stringSelection = java.awt.datatransfer.StringSelection(claudePath)
+                            clipboard.setContents(stringSelection, null)
+                        } catch (e: Exception) {
+                            appendToChatArea("⚠️ 复制到剪贴板失败: ${e.message}\n")
                         }
                     }
                 } catch (e: Exception) {
-                    SwingUtilities.invokeLater {
-                        appendToChatArea("💥 创建Claude终端异常: ${e.message}\n")
-                        appendToChatArea("📝 请手动打开终端并执行: $claudePath\n\n")
-                    }
+                    println("DEBUG: createNewTerminalWithCommand发生异常: ${e.message}")
+                    e.printStackTrace()
+                    appendToChatArea("💥 创建Claude终端异常: ${e.message}\n")
+                    appendToChatArea("📝 请手动打开终端并执行: $claudePath\n\n")
                 }
             }
             
@@ -461,6 +476,16 @@ class ClaudeToolWindow(private val project: Project) {
     private fun startClaudeCodeServer() {
         try {
             appendToChatArea("正在启动Claude Code服务器...\n")
+            
+            // 启动MCPService
+            try {
+                appendToChatArea("正在启动MCP服务...\n")
+                mcpService.start()
+                appendToChatArea("MCP服务已启动\n")
+            } catch (e: Exception) {
+                appendToChatArea("启动MCP服务失败: ${e.message}\n")
+                logger.error("启动MCPService失败", e)
+            }
             
             // 延迟显示服务器信息，给服务器启动时间
             Thread {

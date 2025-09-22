@@ -132,6 +132,9 @@ class ClaudeCodeServer {
 }
 ```
 
+lock文件是示例：55335.lock 的内容如下
+[samp_lock_55335.lock](samp_lock_55335.lock)
+
 ### 3. MessageFormatter - 消息格式化
 ```kotlin
 // 核心职责：

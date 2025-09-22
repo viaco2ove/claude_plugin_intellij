@@ -32,6 +32,13 @@
                     anchor="right"
                     factoryClass="com.anthropic.code.plugin.claude_plugin.ClaudeToolWindowFactory"/>
                     
+        <!-- Claude Code Diff Tool Window -->
+        <toolWindow id="Claude Code Diff"
+                    secondary="true"
+                    icon="/claude-icon-small.svg"
+                    anchor="bottom"
+                    factoryClass="com.anthropic.code.plugin.claude_plugin.ClaudeDiffToolWindowFactory"/>
+                    
         <!-- Claude Code差异对比扩展 -->
         <diff.DiffExtension implementation="com.anthropic.code.plugin.claude_plugin.DiffViewerExtension"/>
         
@@ -39,15 +46,18 @@
         <notificationGroup id="ClaudeCodeDiff" displayType="BALLOON"/>
                     
         <!-- 注册应用级服务 -->
-        <applicationService serviceImplementation="com.anthropic.code.plugin.claude_plugin.ClaudeCodeService"/>
-        <applicationService serviceImplementation="com.anthropic.code.plugin.claude_plugin.ClaudePluginSettings"/>
-        <applicationService serviceImplementation="com.anthropic.code.plugin.claude_plugin.ClaudeCodeServer"/>
+        <applicationService serviceImplementation="com.anthropic.code.plugin.claude_plugin.service.ClaudeCodeService"/>
+        <applicationService serviceImplementation="com.anthropic.code.plugin.claude_plugin.settings.ClaudePluginSettings"/>
+        <applicationService serviceImplementation="com.anthropic.code.plugin.claude_plugin.startup.ClaudeCodeServer"/>
+        
+        <!-- 注册项目启动活动 -->
+        <projectActivity implementation="com.anthropic.code.plugin.claude_plugin.mcp.listeners.EditorListenerManager"/>
     </extensions>
 
     <!-- Actions -->
     <actions>
         <action id="SendToClaudeAction"
-                class="com.anthropic.code.plugin.claude_plugin.SendToClaudeAction"
+                class="com.anthropic.code.plugin.claude_plugin.actions.SendToClaudeAction"
                 text="发送到Claude Code"
                 description="发送选中代码或文件到Claude Code进行分析"
                 icon="/claude-icon-small.svg">
@@ -61,7 +71,7 @@
             <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt C"/>
         </action>
         <action id="SendToCodexAction"
-                class="com.anthropic.code.plugin.claude_plugin.SendToCodexAction"
+                class="com.anthropic.code.plugin.claude_plugin.actions.SendToCodexAction"
                 text="发送到codex"
                 description="发送选中代码或文件到codex"
                 icon="/claude-icon-small.svg">
@@ -70,11 +80,41 @@
             <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
         </action>
         <action id="CodexDebugAction"
-                class="com.anthropic.code.plugin.claude_plugin.CodexDebugAction"
+                class="com.anthropic.code.plugin.claude_plugin.actions.CodexDebugAction"
                 text="调试Codex检测"
                 description="调试Codex CLI检测问题"
                 icon="AllIcons.Actions.Debug">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
         </action>
+        <action id="MCPDiagnosticAction"
+                class="com.anthropic.code.plugin.claude_plugin.actions.MCPDiagnosticAction"
+                text="MCP服务诊断"
+                description="检查和验证MCP服务的状态和工具注册情况"
+                icon="AllIcons.Actions.CheckOut">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+        <action id="OpenClaudeInTerminalAction"
+                class="com.anthropic.code.plugin.claude_plugin.actions.OpenClaudeInTerminalAction"
+                text="在终端中打开Claude Code"
+                description="在新终端会话中启动Claude Code CLI并连接到IDE"
+                icon="AllIcons.Actions.Execute">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+            <!-- 也添加到终端工具栏 -->
+            <add-to-group group-id="TerminalToolbarRunGroup" anchor="first"/>
+        </action>
+        
+        <!-- Claude Diff Actions -->
+        <group id="ClaudeDiffToolbar" text="Claude Diff Toolbar">
+            <action id="ClaudeApplyDiff"
+                    class="com.anthropic.code.plugin.claude_plugin.actions.ApplyDiffAction"
+                    text="接受修改"
+                    description="应用Claude建议的代码修改"
+                    icon="AllIcons.Actions.Checked"/>
+            <action id="ClaudeRejectDiff"
+                    class="com.anthropic.code.plugin.claude_plugin.actions.RejectDiffAction"
+                    text="拒绝修改"
+                    description="拒绝Claude建议的代码修改"
+                    icon="AllIcons.Actions.Cancel"/>
+        </group>
     </actions>
 </idea-plugin>

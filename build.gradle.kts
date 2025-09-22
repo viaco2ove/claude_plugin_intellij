@@ -2,6 +2,7 @@ plugins {
     id("java")
     id("org.jetbrains.kotlin.jvm") version "2.1.0"
     id("org.jetbrains.intellij.platform") version "2.5.0"
+    kotlin("plugin.serialization") version "2.1.0"
 }
 
 group = "com.anthropic.code.plugin"
@@ -25,12 +26,25 @@ dependencies {
         bundledPlugin("org.jetbrains.plugins.terminal")
     }
     
-    // 使用 IntelliJ 平台兼容的协程版本
-    compileOnly("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.6.4")
+    // 移除协程依赖，使用IntelliJ平台提供的协程支持
+    // IntelliJ 2025.1内置了协程支持，不需要额外依赖
+    
     // WebSocket客户端支持
     implementation("org.java-websocket:Java-WebSocket:1.5.3")
     // JSON处理支持
     implementation("com.google.code.gson:gson:2.10.1")
+    
+    // Kotlinx Serialization支持
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.0")
+    
+    // Ktor服务器依赖（降级到与协程1.6.4兼容的版本）
+    implementation("io.ktor:ktor-server-core:2.2.4")
+    implementation("io.ktor:ktor-server-cio:2.2.4")
+    implementation("io.ktor:ktor-server-websockets:2.2.4")
+    
+    // MCP SDK (如果可用的话)
+    // implementation("io.modelcontextprotocol:kotlin-sdk-server:0.1.0")
+    // 暂时创建一个简化的MCP Server接口
 }
 
 intellijPlatform {

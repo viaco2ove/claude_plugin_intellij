@@ -7,7 +7,11 @@
 [![IntelliJ IDEA](https://img.shields.io/badge/IntelliJ%20IDEA-2025.1+-orange)]()
 
 Claude Code集成插件，允许在IntelliJ IDEA中直接与Claude AI进行交互，支持发送选中代码到Claude进行分析、生成代码建议等功能。
+另外增加了对终端的发送功能支持。主要是用于发送到codex终端。理论上适用于所有终端。
+![pluginIcon.png](src/main/resources/META-INF/pluginIcon.png)
 
+![img.png](img.png)
+![img_1.png](img_1.png)
 ## 🌟 主要特性
 
 - **🔗 Claude Code集成**: 直接在IDEA中连接和控制Claude Code CLI

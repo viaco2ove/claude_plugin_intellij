@@ -135,29 +135,40 @@ object TerminalHelper {
         }
     }
 
-    suspend fun createNewTerminalWithCommand(project: Project, command: String, tabName: String): ShellTerminalWidget? {
-        return withContext(Dispatchers.Main) {
-            try {
-                val terminalManager = TerminalToolWindowManager.getInstance(project)
-                val toolWindow = terminalManager.toolWindow
+    fun createNewTerminalWithCommand(project: Project, command: String, tabName: String): ShellTerminalWidget? {
+        return try {
+            println("DEBUG: createNewTerminalWithCommand开始执行（非协程版本）")
+            val terminalManager = TerminalToolWindowManager.getInstance(project)
+            println("DEBUG: 获取到TerminalToolWindowManager: $terminalManager")
+            val toolWindow = terminalManager.toolWindow
+            println("DEBUG: 获取到ToolWindow: $toolWindow, isAvailable: ${toolWindow?.isAvailable}")
+            
+            if (toolWindow != null && toolWindow.isAvailable) {
+                println("DEBUG: 激活toolWindow")
+                toolWindow.activate(null)
+                val workingDirectory = project.basePath ?: System.getProperty("user.dir")
+                println("DEBUG: 工作目录: $workingDirectory")
                 
-                if (toolWindow != null && toolWindow.isAvailable) {
-                    toolWindow.activate(null)
-                    val workingDirectory = project.basePath ?: System.getProperty("user.dir")
-                    
-                    @Suppress("DEPRECATION")
-                    @SuppressWarnings("deprecated")
-                    val newWidget = terminalManager.createLocalShellWidget(workingDirectory, tabName)
-                    
-                    delay(1000)
-                    newWidget.executeCommand(command)
-                    return@withContext newWidget
-                }
-                null
-            } catch (e: Exception) {
-                logger.error("创建终端失败", e)
-                null
+                @Suppress("DEPRECATION")
+                @SuppressWarnings("deprecated")
+                val newWidget = terminalManager.createLocalShellWidget(workingDirectory, tabName)
+                println("DEBUG: 创建新Widget: $newWidget")
+                
+                // 使用Thread.sleep代替协程的delay
+                Thread.sleep(1000)
+                println("DEBUG: 准备执行命令: $command")
+                newWidget.executeCommand(command)
+                println("DEBUG: 命令执行完成")
+                return newWidget
+            } else {
+                println("DEBUG: toolWindow不可用或为null")
             }
+            null
+        } catch (e: Exception) {
+            println("DEBUG: 创建终端发生异常: ${e.message}")
+            e.printStackTrace()
+            logger.error("创建终端失败", e)
+            null
         }
     }
 
