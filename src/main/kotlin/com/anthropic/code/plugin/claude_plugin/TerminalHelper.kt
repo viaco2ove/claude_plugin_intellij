@@ -137,38 +137,167 @@ object TerminalHelper {
 
     fun createNewTerminalWithCommand(project: Project, command: String, tabName: String): ShellTerminalWidget? {
         return try {
-            println("DEBUG: createNewTerminalWithCommand开始执行（非协程版本）")
-            val terminalManager = TerminalToolWindowManager.getInstance(project)
-            println("DEBUG: 获取到TerminalToolWindowManager: $terminalManager")
-            val toolWindow = terminalManager.toolWindow
-            println("DEBUG: 获取到ToolWindow: $toolWindow, isAvailable: ${toolWindow?.isAvailable}")
+            logger.info("开始创建新终端，标签名: $tabName")
             
-            if (toolWindow != null && toolWindow.isAvailable) {
-                println("DEBUG: 激活toolWindow")
-                toolWindow.activate(null)
-                val workingDirectory = project.basePath ?: System.getProperty("user.dir")
-                println("DEBUG: 工作目录: $workingDirectory")
-                
-                @Suppress("DEPRECATION")
-                @SuppressWarnings("deprecated")
-                val newWidget = terminalManager.createLocalShellWidget(workingDirectory, tabName)
-                println("DEBUG: 创建新Widget: $newWidget")
-                
-                // 使用Thread.sleep代替协程的delay
-                Thread.sleep(1000)
-                println("DEBUG: 准备执行命令: $command")
-                newWidget.executeCommand(command)
-                println("DEBUG: 命令执行完成")
-                return newWidget
-            } else {
-                println("DEBUG: toolWindow不可用或为null")
+            // 1. 基础检查
+            if (!isTerminalPluginAvailable(project)) {
+                logger.error("终端插件不可用")
+                return null
             }
-            null
+            
+            val terminalManager = TerminalToolWindowManager.getInstance(project)
+            if (terminalManager == null) {
+                logger.error("无法获取TerminalToolWindowManager实例")
+                return null
+            }
+            
+            val toolWindow = terminalManager.toolWindow
+            if (toolWindow == null) {
+                logger.error("无法获取终端工具窗口")
+                return null
+            }
+            
+            if (!toolWindow.isAvailable) {
+                logger.error("终端工具窗口不可用")
+                return null
+            }
+            
+            // 2. 确保在EDT线程中执行UI操作
+            return createTerminalSafely(terminalManager, toolWindow, project, command, tabName)
+            
         } catch (e: Exception) {
-            println("DEBUG: 创建终端发生异常: ${e.message}")
-            e.printStackTrace()
-            logger.error("创建终端失败", e)
+            logger.error("创建终端时发生异常: ${e.message}", e)
             null
+        }
+    }
+    
+    /**
+     * 在EDT线程中安全地创建终端
+     */
+    private fun createTerminalSafely(
+        terminalManager: TerminalToolWindowManager,
+        toolWindow: com.intellij.openapi.wm.ToolWindow,
+        project: Project,
+        command: String,
+        tabName: String
+    ): ShellTerminalWidget? {
+        val result = arrayOfNulls<ShellTerminalWidget>(1)
+        val exception = arrayOfNulls<Exception>(1)
+        
+        try {
+            // 在EDT线程中同步执行终端创建
+            com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait {
+                try {
+                    logger.info("在EDT线程中激活终端工具窗口")
+                    toolWindow.activate(null)
+                    
+                    // 等待工具窗口完全激活
+                    Thread.sleep(500)
+                    
+                    val workingDirectory = project.basePath ?: System.getProperty("user.dir")
+                    logger.info("工作目录: $workingDirectory")
+                    
+                    // 尝试使用现代API创建终端
+                    val newWidget = createTerminalWidgetSafely(terminalManager, workingDirectory, tabName)
+                    if (newWidget != null) {
+                        logger.info("成功创建终端Widget: $newWidget")
+                        result[0] = newWidget
+                    } else {
+                        logger.error("创建终端Widget返回null")
+                    }
+                    
+                } catch (e: Exception) {
+                    logger.error("EDT线程中创建终端异常", e)
+                    exception[0] = e
+                }
+            }
+            
+            // 检查是否有异常
+            if (exception[0] != null) {
+                throw exception[0]!!
+            }
+            
+            val widget = result[0]
+            if (widget != null) {
+                // 在后台线程中执行命令
+                executeCommandSafely(widget, command)
+                return widget
+            } else {
+                logger.error("终端Widget创建失败")
+                return null
+            }
+            
+        } catch (e: Exception) {
+            logger.error("安全创建终端失败", e)
+            return null
+        }
+    }
+    
+    /**
+     * 安全地创建终端Widget，包含多种降级方案
+     */
+    private fun createTerminalWidgetSafely(
+        terminalManager: TerminalToolWindowManager,
+        workingDirectory: String,
+        tabName: String
+    ): ShellTerminalWidget? {
+        try {
+            // 方法1: 使用标准的createLocalShellWidget
+            logger.info("尝试使用createLocalShellWidget方法")
+            @Suppress("DEPRECATION")
+            val widget = terminalManager.createLocalShellWidget(workingDirectory, tabName)
+            if (widget != null) {
+                logger.info("✅ createLocalShellWidget成功")
+                return widget
+            }
+        } catch (e: Exception) {
+            logger.warn("createLocalShellWidget失败: ${e.message}")
+        }
+        
+        try {
+            // 方法2: 使用无标签名的版本
+            logger.info("尝试使用无标签名的createLocalShellWidget")
+            @Suppress("DEPRECATION")
+            val widget = terminalManager.createLocalShellWidget(workingDirectory, null)
+            if (widget != null) {
+                logger.info("✅ 无标签名的createLocalShellWidget成功")
+                return widget
+            }
+        } catch (e: Exception) {
+            logger.warn("无标签名的createLocalShellWidget失败: ${e.message}")
+        }
+        
+        try {
+            // 方法3: 尝试直接从现有终端复用
+            logger.info("尝试从现有终端复用")
+            val existingWidgets = terminalManager.terminalWidgets.filterIsInstance<ShellTerminalWidget>()
+            if (existingWidgets.isNotEmpty()) {
+                val widget = existingWidgets.first()
+                logger.info("✅ 复用现有终端成功")
+                return widget
+            }
+        } catch (e: Exception) {
+            logger.warn("复用现有终端失败: ${e.message}")
+        }
+        
+        logger.error("所有终端创建方法都失败了")
+        return null
+    }
+    
+    /**
+     * 安全地执行终端命令
+     */
+    private fun executeCommandSafely(widget: ShellTerminalWidget, command: String) {
+        try {
+            // 等待终端完全初始化
+            Thread.sleep(1000)
+            
+            logger.info("准备执行命令: $command")
+            widget.executeCommand(command)
+            logger.info("✅ 命令执行成功")
+            
+        } catch (e: Exception) {
+            logger.error("执行命令失败: ${e.message}", e)
         }
     }
 

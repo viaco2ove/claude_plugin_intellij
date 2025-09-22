@@ -317,35 +317,54 @@ class ClaudeToolWindow(private val project: Project) {
             
             appendToChatArea("✅ 终端可用，正在创建Claude专用终端...\n")
             
-            // 使用EDT线程创建新的Claude终端，避免协程问题
+            // 使用EDT线程创建新的Claude终端，提供完整的错误处理
             ApplicationManager.getApplication().invokeLater {
                 try {
-                    appendToChatArea("📋 步骤1: 创建Claude专用终端\n")
+                    appendToChatArea("📋 步骤1: 检查终端环境\n")
                     
-                    println("DEBUG: 准备调用createNewTerminalWithCommand，命令: $claudePath")
+                    // 先检查终端可用性
+                    val terminalAvailability = TerminalHelper.checkTerminalAvailability(project)
+                    when (terminalAvailability) {
+                        TerminalAvailability.READY -> {
+                            appendToChatArea("✅ 终端环境检查通过\n")
+                        }
+                        TerminalAvailability.NO_PLUGIN -> {
+                            appendToChatArea("❌ 终端插件未安装或已禁用\n")
+                            appendToChatArea("💡 请在设置中启用Terminal插件后重试\n")
+                            provideFallbackSolution(claudePath)
+                            return@invokeLater
+                        }
+                        TerminalAvailability.NOT_AVAILABLE -> {
+                            appendToChatArea("❌ 终端功能当前不可用\n")
+                            appendToChatArea("💡 请稍后重试或手动打开终端\n")
+                            provideFallbackSolution(claudePath)
+                            return@invokeLater
+                        }
+                        TerminalAvailability.ERROR -> {
+                            appendToChatArea("❌ 检查终端状态时发生错误\n")
+                            provideFallbackSolution(claudePath)
+                            return@invokeLater
+                        }
+                    }
                     
-                    // 在EDT线程中直接调用终端创建方法
+                    appendToChatArea("📋 步骤2: 创建Claude专用终端\n")
+                    
+                    // 在EDT线程中创建终端
                     val terminalWidget = TerminalHelper.createNewTerminalWithCommand(project, claudePath, "Claude Terminal")
-                    
-                    println("DEBUG: createNewTerminalWithCommand返回结果: $terminalWidget")
                     
                     if (terminalWidget != null) {
                         appendToChatArea("🎉 成功创建Claude专用终端！\n")
                         appendToChatArea("📺 终端标签页: 'Claude Terminal'\n")
-                        appendToChatArea("💡 启动后使用 /ide 命令连接到IDE\n\n")
+                        appendToChatArea("💡 启动后使用 /ide 命令连接到IDE\n")
+                        appendToChatArea("🔗 终端已自动执行Claude Code启动命令\n\n")
                     } else {
-                        appendToChatArea("❌ 创建Claude终端失败（返回null）\n")
-                        appendToChatArea("💾 已将命令复制到剪贴板: $claudePath\n")
-                        appendToChatArea("📝 请手动打开新终端标签并粘贴执行\n\n")
+                        appendToChatArea("❌ 创建Claude终端失败\n")
+                        appendToChatArea("💭 这可能是由于以下原因之一：\n")
+                        appendToChatArea("   • IntelliJ IDEA版本兼容性问题\n")
+                        appendToChatArea("   • 终端组件初始化未完成\n")
+                        appendToChatArea("   • 系统权限限制\n\n")
                         
-                        // 备用方案：复制到剪贴板
-                        try {
-                            val clipboard = java.awt.Toolkit.getDefaultToolkit().systemClipboard
-                            val stringSelection = java.awt.datatransfer.StringSelection(claudePath)
-                            clipboard.setContents(stringSelection, null)
-                        } catch (e: Exception) {
-                            appendToChatArea("⚠️ 复制到剪贴板失败: ${e.message}\n")
-                        }
+                        provideFallbackSolution(claudePath)
                     }
                 } catch (e: Exception) {
                     println("DEBUG: createNewTerminalWithCommand发生异常: ${e.message}")
@@ -363,6 +382,29 @@ class ClaudeToolWindow(private val project: Project) {
             // 控制台也打印详细错误
             println("ERROR in openClaudeTerminal(): ${e.message}")
             e.printStackTrace()
+        }
+    }
+    
+    /**
+     * 提供Claude终端创建失败时的备选方案
+     */
+    private fun provideFallbackSolution(claudePath: String) {
+        appendToChatArea("🔄 提供备选方案:\n")
+        appendToChatArea("💾 已将命令复制到剪贴板: $claudePath\n")
+        appendToChatArea("📝 请手动执行以下操作：\n")
+        appendToChatArea("   1. 打开新的终端标签 (Alt+F12)\n")
+        appendToChatArea("   2. 粘贴并执行命令 (Ctrl+V, Enter)\n")
+        appendToChatArea("   3. 等待Claude Code启动后输入 /ide\n\n")
+        
+        // 备用方案：复制到剪贴板
+        try {
+            val clipboard = java.awt.Toolkit.getDefaultToolkit().systemClipboard
+            val stringSelection = java.awt.datatransfer.StringSelection(claudePath)
+            clipboard.setContents(stringSelection, null)
+            appendToChatArea("✅ 命令已成功复制到剪贴板\n\n")
+        } catch (e: Exception) {
+            appendToChatArea("⚠️ 复制到剪贴板失败: ${e.message}\n")
+            appendToChatArea("📋 请手动复制此命令: $claudePath\n\n")
         }
     }
     
@@ -528,6 +570,7 @@ class ClaudeToolWindow(private val project: Project) {
                 appendToChatArea("✓ Claude Code CLI已连接 (总连接数: $totalConnections, 已认证: $authCount, 已初始化: $initCount)\n")
             } else {
                 appendToChatArea("提示: 当前没有Claude Code CLI连接\n")
+                appendToChatArea("Claude Code CLI 显示 IDE disconnected 时 禁用claude code 官方插件 清掉C:\\Users\\xxx\\.claude\\ide  下的lock 文件重启ide")
             }
         } else {
             appendToChatArea("✗ WebSocket服务器未启动\n")
