@@ -30,6 +30,7 @@ class ClaudePluginSettings : PersistentStateComponent<ClaudePluginSettings> {
     var maxMessageHistory: Int = 100       // 消息历史保留数量
     var enableSmartContext: Boolean = true // 智能上下文分析
     var maxSelectionSize: Int = 50000      // 最大选中文本大小(字符)
+    var codexSendCodeContent: Boolean = false // Codex 是否附带选中代码正文（默认仅发送路径与行号）
 
     // 用户界面设置
     var showSuccessNotifications: Boolean = true   // 显示成功通知
@@ -136,6 +137,7 @@ class ClaudePluginSettings : PersistentStateComponent<ClaudePluginSettings> {
         maxMessageHistory = 100
         enableSmartContext = true
         maxSelectionSize = 50000
+        codexSendCodeContent = false
         showSuccessNotifications = true
         showDetailedErrors = true
         autoActivateTerminal = true
@@ -160,6 +162,7 @@ class ClaudePluginSettings : PersistentStateComponent<ClaudePluginSettings> {
         target.maxMessageHistory = maxMessageHistory
         target.enableSmartContext = enableSmartContext
         target.maxSelectionSize = maxSelectionSize
+        target.codexSendCodeContent = codexSendCodeContent
         target.showSuccessNotifications = showSuccessNotifications
         target.showDetailedErrors = showDetailedErrors
         target.autoActivateTerminal = autoActivateTerminal

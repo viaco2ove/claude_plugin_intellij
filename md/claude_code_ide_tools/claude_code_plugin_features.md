@@ -2,6 +2,12 @@
 
 基于反编译的官方 Claude Code JetBrains 插件 (版本 0.1.11-beta) 的完整功能分析。
 
+#### 分析官方插件的mcp工具
+[claude-code-jetbrains-plugin-0.1.11-beta.jar](../.res/claude-code-jetbrains-plugin-0.1.11-beta.jar)
+[decompiled_source](../decompiled_source)
+[jar1](../decompiled_jars/class/jar1)
+
+
 ## 核心架构
 
 ### MCP (Model Context Protocol) 工具

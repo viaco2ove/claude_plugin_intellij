@@ -43,6 +43,7 @@ object DiffTools {
     fun addTools(project: Project, mcpServer: Server, mcpService: MCPService) {
         logger.info("注册Diff相关的MCP工具")
         registerOpenDiff(project, mcpServer, mcpService)
+        registerCloseAllDiffTabs(project, mcpServer)
     }
 
     private fun registerOpenDiff(project: Project, mcpServer: Server, mcpService: MCPService) {
@@ -61,6 +62,19 @@ object DiffTools {
             )
         ) { args ->
             handleOpenDiff(project, args as OpenDiffToolArgs)
+        }
+    }
+
+    private fun registerCloseAllDiffTabs(project: Project, mcpServer: Server) {
+        mcpServer.addTool(
+            name = "closeAllDiffTabs",
+            description = "Closes all diff tabs in the IDE",
+            schema = mapOf(
+                "type" to "object",
+                "properties" to mapOf<String, Any>()
+            )
+        ) { _ ->
+            handleCloseAllDiffTabs(project)
         }
     }
 
@@ -323,5 +337,46 @@ object DiffTools {
                 "message" to JsonPrimitive(message)
             ))
         ))
+    }
+
+    suspend fun handleCloseAllDiffTabs(project: Project): JsonObject {
+        logger.info("开始关闭所有diff标签页")
+        return suspendCancellableCoroutine { continuation ->
+            ApplicationManager.getApplication().invokeLater {
+                try {
+                    val toolWindowManager = ToolWindowManager.getInstance(project)
+                    val diffToolWindow = toolWindowManager.getToolWindow("Claude Code Diff")
+                    
+                    var closedCount = 0
+                    if (diffToolWindow != null) {
+                        val contentManager = diffToolWindow.contentManager
+                        val contents = contentManager.contents
+                        
+                        logger.info("找到 ${contents.size} 个diff内容标签")
+                        
+                        // 关闭所有内容
+                        contents.forEach { content ->
+                            try {
+                                contentManager.removeContent(content, true)
+                                closedCount++
+                                logger.info("关闭diff标签: ${content.displayName}")
+                            } catch (e: Exception) {
+                                logger.warn("关闭diff标签失败: ${content.displayName}", e)
+                            }
+                        }
+                        
+                        logger.info("成功关闭 $closedCount 个diff标签页")
+                    } else {
+                        logger.info("未找到Claude Code Diff工具窗口")
+                    }
+                    
+                    continuation.resume(createSuccessResponse("Successfully closed $closedCount diff tabs"))
+                    
+                } catch (e: Exception) {
+                    logger.error("关闭所有diff标签页失败", e)
+                    continuation.resume(createErrorResponse("Failed to close diff tabs: ${e.message}"))
+                }
+            }
+        }
     }
 }

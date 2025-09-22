@@ -10,6 +10,7 @@ import com.anthropic.code.plugin.claude_plugin.mcp.tools.DiagnosticTools
 import com.anthropic.code.plugin.claude_plugin.mcp.tools.DiffTools
 import com.anthropic.code.plugin.claude_plugin.mcp.tools.EditorTools
 import com.anthropic.code.plugin.claude_plugin.mcp.tools.FileTools
+import com.anthropic.code.plugin.claude_plugin.service.MCPService
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -263,6 +264,7 @@ class ClaudeCodeServer {
                 return
             }
 
+            //官方插件是使用mcp sdk 自动处理消息的
             when (method) {
                 "ping" -> {
                     // 心跳响应
@@ -289,6 +291,11 @@ class ClaudeCodeServer {
                 "ide_connected" -> {
                     // IDE 连接通知
                     handleIdeConnected(conn, message)
+                }
+
+                "tools/list" -> {
+                    // MCP工具列表
+                    handleToolsList(conn, message)
                 }
 
                 "tools/call" -> {
@@ -563,6 +570,14 @@ class ClaudeCodeServer {
 
     /**
      * 处理资源列表请求
+     *   Resources 是MCP协议中Claude可以读取的数据源，包括：
+     *
+     *   1. 文件内容 - 项目中的代码文件、配置文件
+     *   2. 项目结构 - 目录树、模块信息
+     *   3. 文档 - API文档、README、注释
+     *   4. 动态数据 - 数据库内容、API响应、日志文件
+     *   5. 元数据 - Git信息、依赖关系、构建状态
+     *
      */
     private fun handleResourcesList(conn: WebSocket, message: JsonObject) {
         try {
@@ -683,6 +698,10 @@ class ClaudeCodeServer {
                     "openDiff" -> {
                         logger.info("准备调用handleOpenDiffCall")
                         handleOpenDiffCall(currentProject, arguments)
+                    }
+                    "closeAllDiffTabs" -> {
+                        logger.info("准备调用handleCloseAllDiffTabsCall")
+                        handleCloseAllDiffTabsCall(currentProject)
                     }
                     else -> {
                         logger.warn("未知的工具: $toolName")
@@ -868,6 +887,201 @@ class ClaudeCodeServer {
             JsonObject().apply {
                 addProperty("error", e.message)
             }
+        }
+    }
+
+    private suspend fun handleCloseAllDiffTabsCall(project: Project): JsonObject {
+        return try {
+            val result = DiffTools.handleCloseAllDiffTabs(project)
+            gson.fromJson(result.toString(), JsonObject::class.java)
+        } catch (e: Exception) {
+            logger.error("closeAllDiffTabs工具调用失败", e)
+            JsonObject().apply {
+                addProperty("error", e.message)
+            }
+        }
+    }
+
+    /**
+     *
+     * 处理MCP工具列表请求
+     * 现在使用工具注册表，自动获取所有通过addTool注册的工具
+     */
+private fun handleToolsList(conn: WebSocket, message: JsonObject) {
+        try {
+            val messageId = message.get("id")?.asString ?: "0"
+            
+            // 确保MCP工具已注册
+            ensureMCPToolsRegistered()
+            
+            // 从工具注册表获取所有已注册的工具，如果为空则使用手动定义的工具列表
+            val tools = try {
+                com.anthropic.code.plugin.claude_plugin.mcp.ToolRegistry.getAllToolsAsJsonArray()
+            } catch (e: Exception) {
+                logger.warn("无法从工具注册表获取工具，使用手动定义的列表", e)
+                getManualToolsList()
+            }
+            
+            val response = JsonObject().apply {
+                addProperty("jsonrpc", "2.0")
+                addProperty("id", messageId)
+                add("result", JsonObject().apply {
+                    add("tools", tools)
+                })
+            }
+
+            if (conn.isOpen) {
+                conn.send(gson.toJson(response))
+                logger.info("已发送工具列表响应，包含 ${tools.size()} 个工具")
+            }
+
+        } catch (e: Exception) {
+            logger.error("处理工具列表请求失败", e)
+            val messageId = message.get("id")?.asString ?: "0"
+            sendMCPError(conn, messageId, -32603, "Failed to get tools list: ${e.message}")
+        }
+    }
+    
+    /**
+     * 确保MCP工具已注册（懒加载）
+     */
+    private fun ensureMCPToolsRegistered() {
+        try {
+            val currentProject = ProjectManager.getInstance().openProjects.firstOrNull()
+            if (currentProject != null) {
+                val mcpService = currentProject.getService(MCPService::class.java)
+                if (mcpService != null && !mcpService.isReadyForConnections()) {
+                    logger.info("MCPService未就绪，尝试启动...")
+                    mcpService.start()
+                    // 等待一段时间让工具注册完成
+                    try {
+                        Thread.sleep(1000)
+                    } catch (e: InterruptedException) {
+                        logger.debug("等待MCP工具注册时被中断", e)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            logger.error("确保MCP工具注册时发生错误", e)
+        }
+    }
+    
+    /**
+     * 手动定义的工具列表（作为备用方案）
+     */
+    private fun getManualToolsList(): JsonArray {
+        return JsonArray().apply {
+            // openFile
+            add(JsonObject().apply {
+                addProperty("name", "openFile")
+                addProperty("description", "Opens the specified file in the IDE")
+                add("inputSchema", JsonObject().apply {
+                    addProperty("type", "object")
+                    add("properties", JsonObject().apply {
+                        add("filePath", JsonObject().apply { addProperty("type", "string") })
+                        add("preview", JsonObject().apply { addProperty("type", "boolean") })
+                        add("startText", JsonObject().apply { addProperty("type", "string") })
+                        add("endText", JsonObject().apply { addProperty("type", "string") })
+                        add("selectToEndOfLine", JsonObject().apply { addProperty("type", "boolean") })
+                        add("makeFrontmost", JsonObject().apply { addProperty("type", "boolean") })
+                    })
+                    add("required", JsonArray().apply { add("filePath") })
+                })
+            })
+            
+            // close_tab
+            add(JsonObject().apply {
+                addProperty("name", "close_tab")
+                addProperty("description", "Closes a tab in the IDE")
+                add("inputSchema", JsonObject().apply {
+                    addProperty("type", "object")
+                    add("properties", JsonObject().apply {
+                        add("filePath", JsonObject().apply { addProperty("type", "string") })
+                    })
+                    add("required", JsonArray().apply { add("filePath") })
+                })
+            })
+            
+            // closeAllDiffTabs
+            add(JsonObject().apply {
+                addProperty("name", "closeAllDiffTabs")
+                addProperty("description", "Closes all diff tabs in the IDE")
+                add("inputSchema", JsonObject().apply {
+                    addProperty("type", "object")
+                    add("properties", JsonObject())
+                })
+            })
+            
+            // open_files
+            add(JsonObject().apply {
+                addProperty("name", "open_files")
+                addProperty("description", "Opens multiple files in the IDE")
+                add("inputSchema", JsonObject().apply {
+                    addProperty("type", "object")
+                    add("properties", JsonObject().apply {
+                        add("filePaths", JsonObject().apply {
+                            addProperty("type", "array")
+                            add("items", JsonObject().apply { addProperty("type", "string") })
+                        })
+                    })
+                    add("required", JsonArray().apply { add("filePaths") })
+                })
+            })
+            
+            // get_all_opened_file_paths
+            add(JsonObject().apply {
+                addProperty("name", "get_all_opened_file_paths")
+                addProperty("description", "Gets all opened file paths")
+                add("inputSchema", JsonObject().apply {
+                    addProperty("type", "object")
+                    add("properties", JsonObject())
+                })
+            })
+            
+            // reformat_file
+            add(JsonObject().apply {
+                addProperty("name", "reformat_file")
+                addProperty("description", "Reformats the specified file")
+                add("inputSchema", JsonObject().apply {
+                    addProperty("type", "object")
+                    add("properties", JsonObject().apply {
+                        add("filePath", JsonObject().apply { addProperty("type", "string") })
+                    })
+                    add("required", JsonArray().apply { add("filePath") })
+                })
+            })
+            
+            // getDiagnostics
+            add(JsonObject().apply {
+                addProperty("name", "getDiagnostics")
+                addProperty("description", "Gets diagnostic information")
+                add("inputSchema", JsonObject().apply {
+                    addProperty("type", "object")
+                    add("properties", JsonObject().apply {
+                        add("uri", JsonObject().apply { addProperty("type", "string") })
+                    })
+                })
+            })
+            
+            // openDiff
+            add(JsonObject().apply {
+                addProperty("name", "openDiff")
+                addProperty("description", "Opens a diff view")
+                add("inputSchema", JsonObject().apply {
+                    addProperty("type", "object")
+                    add("properties", JsonObject().apply {
+                        add("filePath", JsonObject().apply { addProperty("type", "string") })
+                        add("originalContent", JsonObject().apply { addProperty("type", "string") })
+                        add("modifiedContent", JsonObject().apply { addProperty("type", "string") })
+                        add("tabName", JsonObject().apply { addProperty("type", "string") })
+                    })
+                    add("required", JsonArray().apply { 
+                        add("filePath")
+                        add("originalContent") 
+                        add("modifiedContent")
+                    })
+                })
+            })
         }
     }
 }

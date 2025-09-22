@@ -1,4 +1,6 @@
 # Claude Code Plugin 功能测试指南
+[claude_code_plugin_features.md](claude_code_plugin_features.md)
+提示：在 Claude Code CLI 中如何逐条执行本指南用例，请参见配套文档：`md/claude_code_ide_tools/testing_guide_cli_steps.md`。
 
 基于反编译的官方 Claude Code 插件的完整测试方法和用例。
 
@@ -99,7 +101,10 @@
 **预期结果**:
 - 文件打开并自动滚动到包含 "public class" 的行
 - 选中从 "public class" 到 "TestClass" 的文本
-- 如果 `selectToEndOfLine=true`，选择延伸到行末
+- 如果 `selectToEndOfLine=true`，选择延伸到行末、
+
+
+
 
 #### 测试用例 2.3: open_files 批量打开
 **目标**: 验证批量打开多个文件

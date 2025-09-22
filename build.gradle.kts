@@ -42,8 +42,8 @@ dependencies {
     implementation("io.ktor:ktor-server-cio:2.2.4")
     implementation("io.ktor:ktor-server-websockets:2.2.4")
     
-    // MCP SDK (如果可用的话)
-    // implementation("io.modelcontextprotocol:kotlin-sdk-server:0.1.0")
+    // MCP SDK - 可能需要使用其他版本或者暂时注释掉
+    // implementation("io.modelcontextprotocol:kotlin-sdk-server:0.6.0")
     // 暂时创建一个简化的MCP Server接口
 }
 

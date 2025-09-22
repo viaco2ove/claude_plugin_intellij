@@ -17,6 +17,7 @@ class ClaudePluginSettingsDialog(project: Project) : DialogWrapper(project) {
     private val claudePathField = JTextField(30)
     private val codexPathField = JTextField(30)
     private val autoConnectCheckbox = JCheckBox("启动时自动连接Claude")
+    private val sendCodeContentCheckbox = JCheckBox("Codex：附带选中代码内容（默认仅发送路径与行号）")
 
     init {
         title = "Claude Code 插件设置"
@@ -31,6 +32,7 @@ class ClaudePluginSettingsDialog(project: Project) : DialogWrapper(project) {
             .addComponent(autoConnectCheckbox)
             .addSeparator()
             .addLabeledComponent("Codex 命令路径:", createCodexPathPanel())
+            .addComponent(sendCodeContentCheckbox)
             .addComponentFillVertically(JPanel(), 0)
             .panel
     }
@@ -201,6 +203,7 @@ class ClaudePluginSettingsDialog(project: Project) : DialogWrapper(project) {
         claudePathField.text = settings.claudePath
         codexPathField.text = settings.codexPath
         autoConnectCheckbox.isSelected = settings.autoConnect
+        sendCodeContentCheckbox.isSelected = settings.codexSendCodeContent
     }
 
     override fun doOKAction() {
@@ -208,6 +211,7 @@ class ClaudePluginSettingsDialog(project: Project) : DialogWrapper(project) {
         settings.claudePath = claudePathField.text.trim()
         settings.codexPath = codexPathField.text.trim()
         settings.autoConnect = autoConnectCheckbox.isSelected
+        settings.codexSendCodeContent = sendCodeContentCheckbox.isSelected
 
         super.doOKAction()
     }

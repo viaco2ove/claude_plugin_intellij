@@ -8,12 +8,14 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.editor.ScrollType
+import com.intellij.openapi.editor.Editor
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlin.coroutines.resume
+import java.io.File
 
 object FileTools {
     private val logger = logger<FileTools>()
@@ -112,14 +114,20 @@ object FileTools {
                     "openFile",
                     mapOf("filePath" to args.filePath, "preview" to args.preview)
                 ) {
-                    val virtualFile = LocalFileSystem.getInstance().findFileByPath(args.filePath)
+                    val (absPath, lineStart, lineEnd) = resolveFilePathSpec(project, args.filePath)
+                    val virtualFile = LocalFileSystem.getInstance().findFileByPath(absPath)
                         ?: throw java.io.FileNotFoundException("File not found: ${args.filePath}")
 
                     val fileEditorManager = FileEditorManager.getInstance(project)
                     val editors = fileEditorManager.openFile(virtualFile, !args.preview)
 
-                    // 处理文本定位（简化版本）
-                    if (args.startText != null || args.endText != null) {
+                    // 处理行号定位或文本定位
+                    if (lineStart != null) {
+                        val textEditor = fileEditorManager.getSelectedTextEditor()
+                        textEditor?.let { ed ->
+                            selectLineRange(ed, lineStart, lineEnd ?: lineStart)
+                        }
+                    } else if (args.startText != null || args.endText != null) {
                         val selectedTextEditors = fileEditorManager.getSelectedTextEditor()
                         
                         selectedTextEditors?.let { textEditor ->
@@ -166,7 +174,7 @@ object FileTools {
                         }
                     }
 
-                    "File opened successfully: ${args.filePath}"
+                    "File opened successfully: ${absPath}"
                 }
 
                 continuation.resume(
@@ -183,11 +191,12 @@ object FileTools {
         return suspendCancellableCoroutine { continuation ->
             ApplicationManager.getApplication().invokeLater {
                 try {
-                    val virtualFile = LocalFileSystem.getInstance().findFileByPath(args.filePath)
+                    val (absPath, _, _) = resolveFilePathSpec(project, args.filePath)
+                    val virtualFile = LocalFileSystem.getInstance().findFileByPath(absPath)
                     if (virtualFile != null) {
                         val fileEditorManager = FileEditorManager.getInstance(project)
                         fileEditorManager.closeFile(virtualFile)
-                        continuation.resume(createSuccessResponse("Tab closed successfully: ${args.filePath}"))
+                        continuation.resume(createSuccessResponse("Tab closed successfully: ${absPath}"))
                     } else {
                         continuation.resume(createErrorResponse("File not found: ${args.filePath}"))
                     }
@@ -207,10 +216,11 @@ object FileTools {
                     val fileEditorManager = FileEditorManager.getInstance(project)
 
                     args.filePaths.forEach { filePath ->
-                        val virtualFile = LocalFileSystem.getInstance().findFileByPath(filePath)
+                        val (absPath, _, _) = resolveFilePathSpec(project, filePath)
+                        val virtualFile = LocalFileSystem.getInstance().findFileByPath(absPath)
                         if (virtualFile != null) {
                             fileEditorManager.openFile(virtualFile, true)
-                            successfullyOpened.add(filePath)
+                            successfullyOpened.add(absPath)
                         }
                     }
 
@@ -266,6 +276,56 @@ object FileTools {
                 "message" to JsonPrimitive(message)
             ))
         ))
+    }
+
+    /**
+     * 解析来自 CLI 的文件规范（支持前缀 '@' 和 '#Lstart[-end]' 行号范围），
+     * 并将相对路径解析为相对于项目根目录的绝对路径。
+     */
+    private fun resolveFilePathSpec(project: Project, raw: String): Triple<String, Int?, Int?> {
+        var pathSpec = raw.trim()
+        if (pathSpec.startsWith("@")) pathSpec = pathSpec.removePrefix("@")
+
+        var startLine: Int? = null
+        var endLine: Int? = null
+
+        val marker = "#L"
+        val hashIndex = pathSpec.indexOf(marker, ignoreCase = true)
+        if (hashIndex >= 0) {
+            val base = pathSpec.substring(0, hashIndex)
+            val linePart = pathSpec.substring(hashIndex + marker.length)
+            val parts = linePart.trim().split("-", limit = 2)
+            startLine = parts.getOrNull(0)?.trim()?.toIntOrNull()
+            endLine = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: startLine
+            pathSpec = base
+        }
+
+        val normalized = pathSpec.replace('\\', File.separatorChar).replace('/', File.separatorChar)
+        val fileObj = File(normalized)
+        val absFile = if (fileObj.isAbsolute) fileObj else {
+            val base = project.basePath?.let { File(it) }
+            if (base != null) File(base, normalized) else fileObj
+        }
+        val absPath = try { absFile.canonicalPath } catch (_: Exception) { absFile.absolutePath }
+
+        return Triple(absPath, startLine, endLine)
+    }
+
+    /**
+     * 在编辑器中选中指定的行范围（1-based），并滚动到可视区域。
+     */
+    private fun selectLineRange(editor: Editor, startLine1: Int, endLine1: Int) {
+        val document = editor.document
+        val maxLine = document.lineCount
+        val start = startLine1.coerceIn(1, maxLine)
+        val end = endLine1.coerceIn(start, maxLine)
+
+        val startOffset = document.getLineStartOffset(start - 1)
+        val endOffset = document.getLineEndOffset(end - 1)
+
+        editor.selectionModel.setSelection(startOffset, endOffset)
+        editor.caretModel.moveToOffset(startOffset)
+        editor.scrollingModel.scrollToCaret(ScrollType.CENTER)
     }
 
 }

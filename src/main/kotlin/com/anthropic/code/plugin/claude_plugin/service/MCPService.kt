@@ -123,7 +123,7 @@ class MCPService(private val project: Project) : Disposable {
                 return false
             }
             
-            // 创建真正的MCP Server实例
+            // 创建MCP Server实例
             val mcpServer: Server = MCPServerImpl()
             
             // 创建ToolManager和NotificationManager

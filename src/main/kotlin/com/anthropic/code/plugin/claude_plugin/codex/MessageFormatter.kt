@@ -34,15 +34,20 @@ object MessageFormatter {
         
         return when {
             context.hasSelection() -> {
-                // 有选中内容：@路径:行号范围 + 代码内容
+                // 有选中内容：根据设置决定是否附加代码正文
                 val lineRange = getSelectedLineRange(context.editor, context.selectedText!!)
                 val pathWithRange = if (lineRange.isNotEmpty()) {
                     "@$relativePath:$lineRange"
                 } else {
                     "@$relativePath"
                 }
-                
-                "$pathWithRange\n\n${context.selectedText}"
+                val settings = com.anthropic.code.plugin.claude_plugin.settings.ClaudePluginSettings.getInstance()
+                if (settings.codexSendCodeContent) {
+                    val sanitized = sanitizeSelectedText(context.selectedText!!)
+                    if (sanitized.isNotEmpty()) "$pathWithRange\n\n$sanitized" else pathWithRange
+                } else {
+                    pathWithRange
+                }
             }
             else -> {
                 // 无选中内容：只发送文件路径
@@ -133,6 +138,17 @@ object MessageFormatter {
             logger.warn("获取行号范围失败", e)
             ""
         }
+    }
+
+    /**
+     * 移除选中文本末尾的换行符（保留内部换行）
+     */
+    private fun sanitizeSelectedText(text: String): String {
+        var t = text
+        while (t.endsWith("\n") || t.endsWith("\r")) {
+            t = t.dropLast(1)
+        }
+        return t
     }
     
     /**
