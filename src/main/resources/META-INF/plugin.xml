@@ -99,8 +99,6 @@
                 description="在新终端会话中启动Claude Code CLI并连接到IDE"
                 icon="AllIcons.Actions.Execute">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
-            <!-- 也添加到终端工具栏 -->
-            <add-to-group group-id="TerminalToolbarRunGroup" anchor="first"/>
         </action>
         
         <!-- Claude Diff Actions -->

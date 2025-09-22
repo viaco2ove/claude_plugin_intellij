@@ -80,7 +80,8 @@
       "Read(D:\\Users\\viaco\\idea\\plugin/**)",
       "Read(D:\\Users\\viaco\\idea\\plugin/**)",
       "Read(D:\\Users\\viaco\\idea\\plugin/**)",
-      "Read(D:\\Users\\viaco\\idea\\plugin/**)"
+      "Read(D:\\Users\\viaco\\idea\\plugin/**)",
+      "Bash(D:Usersviacoideapluginclaude_plugingradlew.bat clean build)"
     ],
     "deny": [],
     "ask": []
