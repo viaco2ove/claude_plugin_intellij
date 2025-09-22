@@ -379,4 +379,50 @@ object DiffTools {
             }
         }
     }
+    
+    suspend fun handleCloseTabByName(project: Project, tabName: String): JsonObject {
+        return suspendCancellableCoroutine { continuation ->
+            ApplicationManager.getApplication().invokeLater {
+                try {
+                    logger.info("开始根据tab_name关闭标签页: $tabName")
+                    
+                    val toolWindowManager = ToolWindowManager.getInstance(project)
+                    val diffToolWindow = toolWindowManager.getToolWindow("Claude Code Diff")
+                    
+                    var found = false
+                    if (diffToolWindow != null) {
+                        val contentManager = diffToolWindow.contentManager
+                        val contents = contentManager.contents
+                        
+                        logger.info("在 ${contents.size} 个diff内容中查找匹配的标签页")
+                        
+                        // 查找匹配的标签页
+                        for (content in contents) {
+                            if (content.displayName == tabName || content.tabName == tabName) {
+                                try {
+                                    contentManager.removeContent(content, true)
+                                    found = true
+                                    logger.info("成功关闭diff标签页: ${content.displayName}")
+                                    break
+                                } catch (e: Exception) {
+                                    logger.warn("关闭diff标签页失败: ${content.displayName}", e)
+                                }
+                            }
+                        }
+                    }
+                    
+                    if (found) {
+                        continuation.resume(createSuccessResponse("Successfully closed tab: $tabName"))
+                    } else {
+                        logger.warn("未找到匹配的标签页: $tabName")
+                        continuation.resume(createErrorResponse("Tab not found: $tabName"))
+                    }
+                    
+                } catch (e: Exception) {
+                    logger.error("根据名称关闭标签页失败: $tabName", e)
+                    continuation.resume(createErrorResponse("Failed to close tab: ${e.message}"))
+                }
+            }
+        }
+    }
 }

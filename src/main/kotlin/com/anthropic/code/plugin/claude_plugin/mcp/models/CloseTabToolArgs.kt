@@ -4,5 +4,6 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class CloseTabToolArgs(
-    val filePath: String
+    val filePath: String? = null,
+    val tab_name: String? = null
 )

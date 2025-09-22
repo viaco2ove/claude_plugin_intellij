@@ -757,8 +757,14 @@ class ClaudeCodeServer {
 
     private suspend fun handleCloseTabCall(project: Project, arguments: JsonObject?): JsonObject {
         return try {
-            val filePath = arguments?.get("filePath")?.asString ?: throw IllegalArgumentException("Missing filePath")
-            val args = CloseTabToolArgs(filePath)
+            val filePath = arguments?.get("filePath")?.asString
+            val tabName = arguments?.get("tab_name")?.asString
+            
+            if (filePath == null && tabName == null) {
+                throw IllegalArgumentException("Either filePath or tab_name must be provided")
+            }
+            
+            val args = CloseTabToolArgs(filePath, tabName)
             val result = FileTools.handleCloseTab(project, args)
             gson.fromJson(result.toString(), JsonObject::class.java)
         } catch (e: Exception) {

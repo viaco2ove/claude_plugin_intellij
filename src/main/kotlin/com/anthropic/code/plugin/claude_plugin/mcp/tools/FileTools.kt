@@ -11,11 +11,14 @@ import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.editor.Editor
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlin.coroutines.resume
 import java.io.File
+import kotlin.collections.listOf
 
 object FileTools {
     private val logger = logger<FileTools>()
@@ -64,9 +67,10 @@ object FileTools {
             schema = mapOf(
                 "type" to "object",
                 "properties" to mapOf(
-                    "filePath" to mapOf("type" to "string")
+                    "filePath" to mapOf("type" to "string"),
+                    "tab_name" to mapOf("type" to "string")
                 ),
-                "required" to listOf("filePath")
+                "required" to listOf<String>()
             )
         ) { args ->
             handleCloseTab(project, args as CloseTabToolArgs)
@@ -191,17 +195,32 @@ object FileTools {
         return suspendCancellableCoroutine { continuation ->
             ApplicationManager.getApplication().invokeLater {
                 try {
-                    val (absPath, _, _) = resolveFilePathSpec(project, args.filePath)
-                    val virtualFile = LocalFileSystem.getInstance().findFileByPath(absPath)
-                    if (virtualFile != null) {
-                        val fileEditorManager = FileEditorManager.getInstance(project)
-                        fileEditorManager.closeFile(virtualFile)
-                        continuation.resume(createSuccessResponse("Tab closed successfully: ${absPath}"))
-                    } else {
-                        continuation.resume(createErrorResponse("File not found: ${args.filePath}"))
+                    when {
+                        args.filePath != null -> {
+                            // 关闭普通文件标签页
+                            val (absPath, _, _) = resolveFilePathSpec(project, args.filePath)
+                            val virtualFile = LocalFileSystem.getInstance().findFileByPath(absPath)
+                            if (virtualFile != null) {
+                                val fileEditorManager = FileEditorManager.getInstance(project)
+                                fileEditorManager.closeFile(virtualFile)
+                                continuation.resume(createSuccessResponse("Tab closed successfully: ${absPath}"))
+                            } else {
+                                continuation.resume(createErrorResponse("File not found: ${args.filePath}"))
+                            }
+                        }
+                        args.tab_name != null -> {
+                            // 关闭diff标签页
+                            kotlinx.coroutines.GlobalScope.launch {
+                                val result = DiffTools.handleCloseTabByName(project, args.tab_name)
+                                continuation.resume(result)
+                            }
+                        }
+                        else -> {
+                            continuation.resume(createErrorResponse("Either filePath or tab_name must be provided"))
+                        }
                     }
                 } catch (e: Exception) {
-                    logger.error("Error closing tab: ${args.filePath}", e)
+                    logger.error("Error closing tab: ${args.filePath ?: args.tab_name}", e)
                     continuation.resume(createErrorResponse("Error closing tab: ${e.message}"))
                 }
             }
