@@ -89,8 +89,15 @@
 
 
 5.1 全局诊断（getDiagnostics）
+- 收集IDE中的代码问题：错误、警告、信息等
 - 无法测试，都是黑盒操作
-
+- 这个偶尔会看见会触发
+  收到Claude Code消息: {"method":"tools/call","params":{"name":"getDiagnostics","arguments":{}},"jsonrpc":"2.0","id":9}...
+  从日志看到的调用模式：
+  1. Line 93-105: 在 openDiff 操作后自动调用（单文件诊断）
+  2. Line 106-121: 紧接着又调用了全局诊断
+  3. Line 124-139: 过了几秒又调用了一次全局诊断
+  
 **5.2 单文件诊断（getDiagnostics with uri）
 - 无法测试，都是黑盒操作
 
