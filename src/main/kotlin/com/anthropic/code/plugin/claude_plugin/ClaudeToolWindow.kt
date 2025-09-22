@@ -359,12 +359,36 @@ class ClaudeToolWindow(private val project: Project) {
                         appendToChatArea("🔗 终端已自动执行Claude Code启动命令\n\n")
                     } else {
                         appendToChatArea("❌ 创建Claude终端失败\n")
-                        appendToChatArea("💭 这可能是由于以下原因之一：\n")
-                        appendToChatArea("   • IntelliJ IDEA版本兼容性问题\n")
-                        appendToChatArea("   • 终端组件初始化未完成\n")
-                        appendToChatArea("   • 系统权限限制\n\n")
+                        appendToChatArea("💭 检测到IntelliJ 2025.1+终端API兼容性问题\n\n")
                         
-                        provideFallbackSolution(claudePath)
+                        appendToChatArea("🔧 自动尝试解决方案：\n")
+                        
+                        // 尝试激活现有终端
+                        try {
+                            val toolWindowManager = com.intellij.openapi.wm.ToolWindowManager.getInstance(project)
+                            val terminalToolWindow = toolWindowManager.getToolWindow("Terminal")
+                            if (terminalToolWindow != null) {
+                                terminalToolWindow.show(null)
+                                appendToChatArea("✅ 已自动打开Terminal窗口\n")
+                                appendToChatArea("📝 请在打开的终端中手动执行：\n")
+                                appendToChatArea("   $claudePath\n\n")
+                                
+                                // 尝试发送命令到现有终端
+                                Thread.sleep(1000) // 等待终端初始化
+                                val result = TerminalHelper.sendToTerminalByTitleSafe(project, "Terminal", claudePath)
+                                if (result.isSuccess()) {
+                                    appendToChatArea("🎉 命令已自动发送到终端！\n")
+                                } else {
+                                    appendToChatArea("⚠️ 需要手动执行命令\n")
+                                }
+                            } else {
+                                appendToChatArea("❌ 无法打开Terminal窗口\n")
+                                provideFallbackSolution(claudePath)
+                            }
+                        } catch (e: Exception) {
+                            appendToChatArea("❌ 自动解决失败: ${e.message}\n")
+                            provideFallbackSolution(claudePath)
+                        }
                     }
                 } catch (e: Exception) {
                     println("DEBUG: createNewTerminalWithCommand发生异常: ${e.message}")

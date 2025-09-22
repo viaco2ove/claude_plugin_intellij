@@ -321,12 +321,54 @@ class CodexToolWindow(private val project: Project) {
                             JOptionPane.INFORMATION_MESSAGE
                         )
                     } else {
-                        JOptionPane.showMessageDialog(
-                            null,
-                            "无法创建Codex终端，请手动打开终端并执行: $codexCommand",
-                            "错误",
-                            JOptionPane.ERROR_MESSAGE
-                        )
+                        // 尝试fallback方案
+                        try {
+                            val toolWindowManager = com.intellij.openapi.wm.ToolWindowManager.getInstance(project)
+                            val terminalToolWindow = toolWindowManager.getToolWindow("Terminal")
+                            if (terminalToolWindow != null) {
+                                terminalToolWindow.show(null)
+                                
+                                // 等待终端初始化后尝试发送命令
+                                Timer(1500) {
+                                    val result = TerminalHelper.sendToTerminalByTitleSafe(project, "Terminal", codexCommand)
+                                    if (result.isSuccess()) {
+                                        JOptionPane.showMessageDialog(
+                                            null,
+                                            "✅ Codex命令已自动发送到Terminal窗口！\n执行的命令: $codexCommand",
+                                            "Fallback成功",
+                                            JOptionPane.INFORMATION_MESSAGE
+                                        )
+                                        refreshTerminalList()
+                                    } else {
+                                        JOptionPane.showMessageDialog(
+                                            null,
+                                            "检测到IntelliJ 2025.1+终端兼容性问题\n\n" +
+                                            "已自动打开Terminal窗口\n" +
+                                            "请手动执行: $codexCommand",
+                                            "需要手动操作",
+                                            JOptionPane.WARNING_MESSAGE
+                                        )
+                                    }
+                                }.apply {
+                                    isRepeats = false
+                                    start()
+                                }
+                            } else {
+                                JOptionPane.showMessageDialog(
+                                    null,
+                                    "无法创建Codex终端，请手动打开终端并执行: $codexCommand",
+                                    "错误",
+                                    JOptionPane.ERROR_MESSAGE
+                                )
+                            }
+                        } catch (fallbackException: Exception) {
+                            JOptionPane.showMessageDialog(
+                                null,
+                                "终端API兼容性问题\n请手动打开终端并执行: $codexCommand",
+                                "兼容性问题",
+                                JOptionPane.ERROR_MESSAGE
+                            )
+                        }
                     }
 
                 } catch (e: Exception) {

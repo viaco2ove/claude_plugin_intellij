@@ -87,7 +87,15 @@ Add IntelliJ Platform Plugin SDK from disk..
    ```
 
 2. **构建插件**
+  如果要清理缓存
+```bash
+   .\gradlew.bat clean build--no-daemon--refresh-dependencies
+  .\gradlew.bat build --no-daemon
+```
+
+
    ```bash
+   .\gradlew.bat buildPlugin --no-daemon
    ./gradlew buildPlugin
    ```
    Windows用户使用:
@@ -197,8 +205,16 @@ src/main/resources/META-INF/
    这将启动一个带有插件的IDEA实例用于测试
 
 3. **构建和测试**
+  如果要清理缓存
+```bash
+   .\gradlew.bat clean build--no-daemon--refresh-dependencies
+  .\gradlew.bat build --no-daemon
+```
+
    ```bash
    # 构建插件
+   .\gradlew.bat buildPlugin --no-daemon
+   
    ./gradlew buildPlugin
    
    # 运行测试
